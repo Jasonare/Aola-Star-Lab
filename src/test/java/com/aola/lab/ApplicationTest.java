@@ -414,6 +414,20 @@ class ApplicationTest {
                 .header("Range", "bytes=" + videoLength + "-" + (videoLength + 4)))
                 .andExpect(status().isRequestedRangeNotSatisfiable())
                 .andExpect(header().string("Content-Range", "bytes */" + videoLength));
+        mvc.perform(get("/posts/{id}/file", video.getId()).with(user("author").roles("USER"))
+                .header("Range", "bytes=-4"))
+                .andExpect(status().isPartialContent())
+                .andExpect(header().string("Content-Range", "bytes " + (videoLength - 4) + "-" + (videoLength - 1) + "/" + videoLength))
+                .andExpect(content().bytes(java.util.Arrays.copyOfRange(videoBytes, videoLength - 4, videoLength)));
+        mvc.perform(get("/posts/{id}/file", video.getId()).with(user("author").roles("USER"))
+                .header("Range", "bytes=0-1,4-5"))
+                .andExpect(status().isRequestedRangeNotSatisfiable())
+                .andExpect(header().string("Content-Range", "bytes */" + videoLength));
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.head(
+                "/posts/{id}/file", video.getId()).with(user("author").roles("USER")))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Content-Length", Integer.toString(videoLength)))
+                .andExpect(content().bytes(new byte[0]));
     }
 
     @Test

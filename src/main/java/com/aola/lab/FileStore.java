@@ -1,6 +1,5 @@
 package com.aola.lab;
 
-import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -13,20 +12,25 @@ import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
 
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.core.io.ByteArrayResource;
-import org.springframework.core.io.FileSystemResource;
-import org.springframework.core.io.Resource;
-import org.springframework.stereotype.Service;
-import org.springframework.web.multipart.MultipartFile;
 import com.qcloud.cos.COSClient;
 import com.qcloud.cos.ClientConfig;
 import com.qcloud.cos.auth.BasicCOSCredentials;
 import com.qcloud.cos.auth.COSCredentials;
+import com.qcloud.cos.exception.CosServiceException;
+import com.qcloud.cos.model.COSObject;
+import com.qcloud.cos.model.COSObjectInputStream;
+import com.qcloud.cos.model.GetObjectRequest;
 import com.qcloud.cos.model.ObjectMetadata;
 import com.qcloud.cos.model.PutObjectRequest;
 import com.qcloud.cos.region.Region;
 import jakarta.annotation.PreDestroy;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.io.AbstractResource;
+import org.springframework.core.io.FileSystemResource;
+import org.springframework.core.io.Resource;
+import org.springframework.stereotype.Service;
+import org.springframework.web.multipart.MultipartFile;
 
 @Service
 public class FileStore {
@@ -39,6 +43,7 @@ public class FileStore {
     private final String bucket;
     private final boolean imageCosRequired;
 
+    @Autowired
     public FileStore(@Value("${app.storage}") String location,
             @Value("${app.video-storage:./data/vedios}") String videoLocation,
             @Value("${app.cos.enabled:false}") boolean cosEnabled,
@@ -47,6 +52,11 @@ public class FileStore {
             @Value("${app.cos.secret-id:}") String secretId,
             @Value("${app.cos.secret-key:}") String secretKey,
             @Value("${app.cos.image-required:true}") boolean imageCosRequired) throws IOException {
+        this(location, videoLocation, cosEnabled, bucket, region, secretId, secretKey, imageCosRequired, null);
+    }
+
+    FileStore(String location, String videoLocation, boolean cosEnabled, String bucket, String region,
+            String secretId, String secretKey, boolean imageCosRequired, COSClient suppliedClient) throws IOException {
         root = Paths.get(location).toAbsolutePath().normalize();
         Files.createDirectories(root);
         videoRoot = Paths.get(videoLocation).toAbsolutePath().normalize();
@@ -57,12 +67,16 @@ public class FileStore {
             throw new IllegalStateException("文章图片必须上传到 COS，请启用 app.cos.enabled 并配置访问凭据");
         }
         if (cosEnabled) {
-            if (secretId.isBlank() || secretKey.isBlank()) {
-                throw new IllegalStateException("COS 已启用，但缺少 SecretId 或 SecretKey 配置");
+            if (suppliedClient == null) {
+                if (secretId.isBlank() || secretKey.isBlank()) {
+                    throw new IllegalStateException("COS 已启用，但缺少 SecretId 或 SecretKey 配置");
+                }
+                COSCredentials credentials = new BasicCOSCredentials(secretId, secretKey);
+                ClientConfig config = new ClientConfig(new Region(region));
+                cosClient = new COSClient(credentials, config);
+            } else {
+                cosClient = suppliedClient;
             }
-            COSCredentials credentials = new BasicCOSCredentials(secretId, secretKey);
-            ClientConfig config = new ClientConfig(new Region(region));
-            cosClient = new COSClient(credentials, config);
         } else {
             cosClient = null;
         }
@@ -237,12 +251,14 @@ public class FileStore {
     public Resource load(String key) {
         if (isCosKey(key) && cosClient != null) {
             String objectKey = key.substring(4);
-            try (InputStream in = cosClient.getObject(bucket, objectKey).getObjectContent();
-                    ByteArrayOutputStream out = new ByteArrayOutputStream()) {
-                in.transferTo(out);
-                return new ByteArrayResource(out.toByteArray());
-            } catch (IOException e) {
-                throw new IllegalArgumentException("文件不存在", e);
+            try {
+                long length = cosClient.getObjectMetadata(bucket, objectKey).getContentLength();
+                return new CosResource(cosClient, bucket, objectKey, length, -1, -1);
+            } catch (CosServiceException e) {
+                if (e.getStatusCode() == 404) {
+                    throw new IllegalArgumentException("文件不存在", e);
+                }
+                throw e;
             }
         }
         if (key != null && key.matches("video/[0-9a-f-]{36}\\.mp4")) {
@@ -261,6 +277,151 @@ public class FileStore {
             throw new IllegalArgumentException("文件不存在");
         }
         return new FileSystemResource(path);
+    }
+
+    Resource range(Resource source, long start, long end) {
+        if (source instanceof CosResource cos) {
+            return new CosResource(cos.client, cos.bucket, cos.key, end - start + 1, start, end);
+        }
+        return new RangeResource(source, start, end);
+    }
+
+    private static final class CosResource extends AbstractResource {
+        private final COSClient client;
+        private final String bucket;
+        private final String key;
+        private final long length;
+        private final long rangeStart;
+        private final long rangeEnd;
+
+        private CosResource(COSClient client, String bucket, String key, long length, long rangeStart, long rangeEnd) {
+            this.client = client;
+            this.bucket = bucket;
+            this.key = key;
+            this.length = length;
+            this.rangeStart = rangeStart;
+            this.rangeEnd = rangeEnd;
+        }
+
+        @Override
+        public String getDescription() {
+            return "COS object " + bucket + "/" + key;
+        }
+
+        @Override
+        public boolean exists() {
+            return true;
+        }
+
+        @Override
+        public long contentLength() {
+            return length;
+        }
+
+        @Override
+        public InputStream getInputStream() {
+            GetObjectRequest request = new GetObjectRequest(bucket, key);
+            if (rangeStart >= 0) {
+                request.setRange(rangeStart, rangeEnd);
+            }
+            COSObject object = client.getObject(request);
+            COSObjectInputStream stream = object.getObjectContent();
+            return new InputStream() {
+                private boolean closed;
+                private boolean completed;
+
+                @Override
+                public int read() throws IOException {
+                    int value = stream.read();
+                    completed = value < 0;
+                    return value;
+                }
+
+                @Override
+                public int read(byte[] bytes, int offset, int count) throws IOException {
+                    int read = stream.read(bytes, offset, count);
+                    completed = read < 0;
+                    return read;
+                }
+
+                @Override
+                public void close() throws IOException {
+                    if (!closed) {
+                        closed = true;
+                        if (completed) {
+                            stream.close();
+                        } else {
+                            stream.abort();
+                        }
+                    }
+                }
+            };
+        }
+    }
+
+    private static final class RangeResource extends AbstractResource {
+        private final Resource source;
+        private final long start;
+        private final long length;
+
+        private RangeResource(Resource source, long start, long end) {
+            this.source = source;
+            this.start = start;
+            this.length = end - start + 1;
+        }
+
+        @Override
+        public String getDescription() {
+            return source.getDescription() + " range";
+        }
+
+        @Override
+        public long contentLength() {
+            return length;
+        }
+
+        @Override
+        public InputStream getInputStream() throws IOException {
+            InputStream input = source.getInputStream();
+            try {
+                input.skipNBytes(start);
+            } catch (IOException e) {
+                input.close();
+                throw e;
+            }
+            return new InputStream() {
+                private long remaining = length;
+
+                @Override
+                public int read() throws IOException {
+                    if (remaining == 0) {
+                        return -1;
+                    }
+                    int value = input.read();
+                    if (value >= 0) {
+                        remaining--;
+                    }
+                    return value;
+                }
+
+                @Override
+                public int read(byte[] bytes, int offset, int count) throws IOException {
+                    if (remaining == 0) {
+                        return -1;
+                    }
+                    int read = input.read(bytes, offset, (int) Math.min(count, remaining));
+                    if (read > 0) {
+                        remaining -= read;
+                    }
+                    return read;
+                }
+
+                @Override
+                public void close() throws IOException {
+                    input.close();
+                }
+            };
+        }
     }
 
     public Optional<String> temporaryUrl(String key, int lifetimeSeconds) {
@@ -283,5 +444,4 @@ public class FileStore {
             Files.deleteIfExists(root.resolve(key));
         }
     }
-
 }

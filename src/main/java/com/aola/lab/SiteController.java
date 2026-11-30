@@ -18,6 +18,7 @@ import com.aola.lab.Repositories.Posts;
 import com.aola.lab.Repositories.Resources;
 import com.aola.lab.Repositories.Tags;
 import com.aola.lab.Repositories.Users;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -44,6 +45,8 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.bind.annotation.ModelAttribute;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -426,25 +429,31 @@ public class SiteController {
         return "redirect:/works?kind=" + kind.name();
     }
 
-    @GetMapping("/posts/{id}/file")
+    @RequestMapping(path = "/posts/{id}/file", method = {RequestMethod.GET, RequestMethod.HEAD})
     public ResponseEntity<Resource> postFile(Authentication auth, @PathVariable Long id,
-            @RequestHeader(value = HttpHeaders.RANGE, required = false) String rangeHeader) throws IOException {
+            @RequestHeader(value = HttpHeaders.RANGE, required = false) String rangeHeader,
+            HttpServletRequest request) {
         Post post = service.visiblePost(current(auth), id);
         if (post.getFileKey() == null) {
             throw new IllegalArgumentException("文件不存在");
         }
         Resource file = files.load(post.getFileKey());
-        long length = file.contentLength();
+        long length;
+        try {
+            length = file.contentLength();
+        } catch (IOException e) {
+            throw new IllegalArgumentException("文件不存在", e);
+        }
         String fileType = post.getFileType();
-        if (!"video/mp4".equalsIgnoreCase(fileType) || rangeHeader == null) {
-            return ResponseEntity.ok()
+        if ("HEAD".equals(request.getMethod()) || !"video/mp4".equalsIgnoreCase(fileType) || rangeHeader == null) {
+            ResponseEntity.BodyBuilder response = ResponseEntity.ok()
                     .cacheControl(CacheControl.noStore())
                     .header("X-Content-Type-Options", "nosniff")
                     .header(HttpHeaders.ACCEPT_RANGES, "bytes")
                     .header(HttpHeaders.CONTENT_LENGTH, Long.toString(length))
                     .header(HttpHeaders.CONTENT_DISPOSITION, "inline")
-                    .contentType(MediaType.parseMediaType(fileType))
-                    .body(file);
+                    .contentType(MediaType.parseMediaType(fileType));
+            return "HEAD".equals(request.getMethod()) ? response.build() : response.body(file);
         }
         Matcher matcher = BYTE_RANGE_PATTERN.matcher(rangeHeader.trim());
         if (!matcher.matches() || rangeHeader.contains(",")) {
@@ -482,20 +491,16 @@ public class SiteController {
                     .build();
         }
         end = Math.min(end, length - 1);
-        byte[] content;
-        try (var input = file.getInputStream()) {
-            input.skipNBytes(start);
-            content = input.readNBytes(Math.toIntExact(end - start + 1));
-        }
+        Resource range = files.range(file, start, end);
         return ResponseEntity.status(org.springframework.http.HttpStatus.PARTIAL_CONTENT)
                 .cacheControl(CacheControl.noStore())
                 .header("X-Content-Type-Options", "nosniff")
                 .header(HttpHeaders.ACCEPT_RANGES, "bytes")
                 .header(HttpHeaders.CONTENT_RANGE, "bytes " + start + "-" + end + "/" + length)
-                .header(HttpHeaders.CONTENT_LENGTH, Integer.toString(content.length))
+                .header(HttpHeaders.CONTENT_LENGTH, Long.toString(end - start + 1))
                 .header(HttpHeaders.CONTENT_DISPOSITION, "inline")
                 .contentType(MediaType.parseMediaType(fileType))
-                .body(new org.springframework.core.io.ByteArrayResource(content));
+                .body(range);
     }
 
     @GetMapping("/posts/{id}/images/{index}")
