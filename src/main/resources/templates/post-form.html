@@ -4,7 +4,7 @@
     <body>
         <nav th:replace="~{layout :: nav}"></nav>
         <main>
-            <div class="page-heading"><div><p class="eyebrow">创作台</p><h1 th:text="${post.kind.name() == 'BLOG' ? '发布文章' : '发布视频'}"></h1><p class="muted" th:text="${post.kind.name() == 'BLOG' ? '上传最多9张图片，发布前可预览。' : '上传一个 MP4 视频，提交后进入审核。建议使用 H.264 视频和 AAC 音频编码；其他编码可能无法在浏览器播放。'}"></p></div></div>
+            <div class="page-heading"><div><p class="eyebrow">创作台</p><h1 th:text="${post.kind.name() == 'BLOG' ? '发布文章' : '发布视频'}"></h1><p class="muted" th:text="${post.kind.name() == 'BLOG' ? '上传最多9张图片，发布前可预览。' : '上传一个 MP4 视频，提交后进入审核；未选封面时系统会尝试提取首帧。建议使用 H.264 视频和 AAC 音频编码；其他编码可能无法在浏览器播放。'}"></p></div></div>
             <section class="editor-panel">
                 <form th:action="@{/posts/save(_csrf=${_csrf.token})}" method="post" enctype="multipart/form-data">
                     <input type="hidden" name="id" th:value="${post.id}">                    <input type="hidden" name="kind" th:value="${post.kind}">
@@ -16,6 +16,15 @@
                     <fieldset><legend>标签</legend><div class="tag-picker"><label th:each="tag : ${tags}"><input type="checkbox" name="tagIds" th:value="${tag.id}" th:checked="${selectedTagIds.contains(tag.id)}"><span th:text="${tag.name}"></span></label></div></fieldset>
                     <label for="media-files" th:text="${post.kind.name() == 'BLOG' ? '文章图片（PNG、JPEG、WebP，最多9张）' : '视频文件（MP4）'}"></label>
                     <input id="media-files" type="file" name="files" th:multiple="${post.kind.name() == 'BLOG'}" th:accept="${post.kind.name() == 'BLOG' ? 'image/png,image/jpeg,image/webp' : 'video/mp4'}">
+                    <th:block th:if="${post.kind.name() == 'VIDEO'}">
+                        <label for="cover-file">视频封面（PNG、JPEG 或 WebP，可选；不选将自动截取视频第一帧，建议 16:9，最大 2MB）</label>
+                        <input id="cover-file" type="file" name="cover" accept="image/png,image/jpeg,image/webp">
+                        <div class="existing-media" th:if="${post.coverKey != null}">
+                            <p class="field-label">当前封面</p>
+                            <img class="cover-preview" th:src="@{/posts/{id}/cover(id=${post.id})}" alt="当前视频封面">
+                        </div>
+                        <img id="cover-preview" class="cover-preview" alt="新视频封面预览" hidden>
+                    </th:block>
                     <input id="image-files" type="file" name="files" multiple hidden disabled th:if="${post.kind.name() == 'BLOG'}">
                     <div class="existing-media" th:if="${post.kind.name() == 'BLOG'}">
                         <p class="field-label">图片顺序（可多次选择图片）</p>
@@ -47,6 +56,21 @@
         </main>
         <script>
             const mediaInput = document.getElementById('media-files');
+            const coverInput = document.getElementById('cover-file');
+            const coverPreview = document.getElementById('cover-preview');
+            let coverPreviewUrl;
+            coverInput?.addEventListener('change', () => {
+                if (coverPreviewUrl) URL.revokeObjectURL(coverPreviewUrl);
+                const file = coverInput.files?.[0];
+                if (!file) {
+                    coverPreview.hidden = true;
+                    coverPreview.removeAttribute('src');
+                    return;
+                }
+                coverPreviewUrl = URL.createObjectURL(file);
+                coverPreview.src = coverPreviewUrl;
+                coverPreview.hidden = false;
+            });
             const preview = document.getElementById('image-preview');
             const savedPreview = document.getElementById('saved-image-preview');
             const editorForm = mediaInput?.closest('form');

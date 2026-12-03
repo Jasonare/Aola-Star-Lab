@@ -158,8 +158,18 @@ public class Model {
         @Column(length = 100)
         private String fileType;
 
+        @Column(length = 100)
+        private String coverKey;
+
+        @Column(length = 100)
+        private String coverType;
+
         @Column(nullable = false)
         private long viewCount;
+
+        @ManyToOne
+        @JoinColumn(name = "group_id")
+        private PlatformGroup group;
 
         @ElementCollection
         @CollectionTable(name = "post_images", joinColumns = @JoinColumn(name = "post_id"))
@@ -322,5 +332,28 @@ public class Model {
 
         @Column(nullable = false)
         private boolean visible;
+
+        @ManyToOne
+        @JoinColumn(name = "group_id")
+        private PlatformGroup group;
+    }
+
+    @Entity
+    @Table(name = "platform_groups")
+    @Getter
+    @Setter
+    public static class PlatformGroup {
+        @Id
+        @GeneratedValue(strategy = GenerationType.IDENTITY)
+        private Long id;
+
+        @Column(nullable = false, unique = true, length = 50)
+        private String name;
+
+        @Column(length = 200)
+        private String description;
+
+        @Column(nullable = false, updatable = false)
+        private LocalDateTime createdAt = LocalDateTime.now();
     }
 }

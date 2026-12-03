@@ -256,6 +256,9 @@ public class LabService {
         if (post.getFileKey() != null) {
             keys.add(post.getFileKey());
         }
+        if (post.getCoverKey() != null) {
+            keys.add(post.getCoverKey());
+        }
         postLikes.deleteForPost(id);
         comments.deleteRepliesForPost(id);
         comments.deleteRootsForPost(id);

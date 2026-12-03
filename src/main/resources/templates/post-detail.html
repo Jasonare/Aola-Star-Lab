@@ -6,7 +6,11 @@
         <nav th:replace="~{layout :: nav}">
         </nav>
         <main>
-            <div class="success-banner" th:if="${param.published}">发布成功，内容已提交审核。<a class="btn btn-secondary btn-sm" th:href="@{/}">返回工作台</a></div>
+            <div class="success-banner" th:if="${param.published}">
+                <span>发布成功，内容已提交审核。</span>
+                <span class="error" th:if="${param.coverWarning}">未能自动截取视频首帧。你可以编辑作品并手动上传封面。</span>
+                <a class="btn btn-secondary btn-sm" th:href="@{/}">返回工作台</a>
+            </div>
             <article>
                 <h1 th:text="${post.title}">
                 </h1>
@@ -43,7 +47,13 @@
                         <button type="button" id="lightbox-next" aria-label="下一张图片">›</button>
                     </div>
                 </dialog>
-                <video th:if="${post.fileKey != null and post.kind.name() == 'VIDEO'}" controls preload="metadata" th:src="@{/posts/{id}/file(id=${post.id})}"></video>
+                <div class="video-frame editor-video-frame"
+                     th:if="${post.fileKey != null and post.kind.name() == 'VIDEO'}">
+                    <video controls playsinline preload="none"
+                           th:src="@{/posts/{id}/file(id=${post.id})}"
+                           th:attr="poster=(${post.coverKey != null} ? @{/posts/{id}/cover(id=${post.id})} : null),aria-label=${post.title}">
+                    </video>
+                </div>
                 <p class="post-edit-actions" th:if="${post.author.id == currentUser.id}">
                     <a class="btn edit-resubmit-button" th:href="@{/posts/{id}/edit(id=${post.id})}"><i class="fa fa-pencil-square-o" aria-hidden="true"></i> 修改并重新提交</a>
                 </p>

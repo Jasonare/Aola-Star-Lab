@@ -18,12 +18,16 @@
                 <div class="section-header"><h2>最新内容</h2><span class="muted" th:text="${#lists.size(posts)} + ' 条结果'"></span></div>
                 <div class="video-grid" th:if="${selectedKind != null and selectedKind.name() == 'VIDEO'}">
                     <article class="video-card" th:each="p : ${posts}">
-                        <a class="video-frame-link" th:href="@{/posts/{id}(id=${p.id})}" th:if="${p.fileKey == null}">
-                            <div class="video-frame video-frame-empty"><span>暂无视频文件</span></div>
+                        <a class="video-frame-link" th:href="@{/posts/{id}(id=${p.id})}"
+                           th:aria-label="'查看视频：' + ${p.title}">
+                            <div class="video-frame" th:if="${p.coverKey != null}">
+                                <img th:src="@{/posts/{id}/cover(id=${p.id})}" alt=""
+                                     loading="lazy" decoding="async">
+                            </div>
+                            <div class="video-frame video-frame-empty" th:unless="${p.coverKey != null}">
+                                <span><i class="fa fa-play-circle" aria-hidden="true"></i> 查看视频</span>
+                            </div>
                         </a>
-                        <div class="video-frame" th:if="${p.fileKey != null}">
-                            <video controls preload="metadata" th:src="@{/posts/{id}/file(id=${p.id})}" th:aria-label="${p.title}"></video>
-                        </div>
                         <div class="video-card-copy">
                             <a class="post-title" th:href="@{/posts/{id}(id=${p.id})}" th:text="${p.title}"></a>
                             <p class="post-list-meta"><span th:text="${p.author.username}"></span><span class="dot-sep">·</span><span th:text="${postDates[p.id]}"></span><span class="dot-sep">·</span><span th:text="${p.viewCount} + ' 浏览'"></span><span class="dot-sep">·</span><span th:text="${likeCounts[p.id]} + ' 点赞'"></span><span class="dot-sep">·</span><span th:text="${commentCounts[p.id]} + ' 评论'"></span></p>

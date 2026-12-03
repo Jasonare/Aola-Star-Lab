@@ -4,8 +4,10 @@ const track = get("track");
 const slider = get("slider");
 const entries = get("entries");
 const fields = get("fields");
+const openEditor = get("open-editor");
 const backgrounds = [...document.querySelectorAll(".backdrop")];
 const page = document.querySelector(".chronicle-page");
+const canEdit = !!openEditor;
 const assetBase = new URL(page.dataset.assetBase, location.href);
 const apiUrl = new URL(page.dataset.apiUrl, location.href);
 const defaultBackground = "assets/sky.png";
@@ -16,9 +18,10 @@ let version = null;
 let latestSnapshot = null;
 let saving = false;
 let legacy = null;
-try {
-  const raw = localStorage.getItem(storageKey);
-  if (raw !== null) {
+function loadLegacy() {
+  try {
+    const raw = localStorage.getItem(storageKey);
+    if (raw === null) return;
     get("legacy-notice").hidden = false;
     legacy = JSON.parse(raw);
     if (Array.isArray(legacy) && legacy.every(node => node && typeof node === "object" && typeof node.title === "string")) {
@@ -26,10 +29,10 @@ try {
     } else {
       get("legacy-notice").textContent = "检测到旧本地数据，但格式无法识别；原数据未被修改。";
     }
+  } catch {
+    get("legacy-notice").hidden = false;
+    get("legacy-notice").textContent = "无法读取或解析旧本地数据；原数据未被修改。";
   }
-} catch {
-  get("legacy-notice").hidden = false;
-  get("legacy-notice").textContent = "无法读取或解析旧本地数据；原数据未被修改。";
 }
 function safeBackground(value) {
   if (!value) return true;
@@ -52,7 +55,7 @@ async function readSnapshot() {
 }
 async function loadShared() {
   get("retry-load").hidden = true;
-  get("open-editor").disabled = true;
+  if (openEditor) openEditor.disabled = true;
   get("load-status").textContent = "正在加载共享编年史…";
   try {
     const snapshot = await readSnapshot();
@@ -60,7 +63,7 @@ async function loadShared() {
     version = snapshot.version;
     render(0);
     get("load-status").textContent = "";
-    get("open-editor").disabled = false;
+    if (openEditor) openEditor.disabled = false;
   } catch (error) {
     get("load-status").textContent = `加载共享编年史失败：${error.message} 请重试。`;
     get("retry-load").hidden = false;
@@ -250,9 +253,10 @@ function leaveEditor(index) {
   get("chronicle").hidden = false;
   window.scrollTo(0, 0);
   render(index);
-  get("open-editor").focus({preventScroll:true});
+  openEditor?.focus({preventScroll:true});
 }
-get("open-editor").onclick = () => {
+if (canEdit) loadLegacy();
+openEditor?.addEventListener("click", () => {
   fields.replaceChildren();
   records.forEach(addRow);
   get("error").textContent = "";
@@ -263,8 +267,9 @@ get("open-editor").onclick = () => {
   get("editor").hidden = false;
   window.scrollTo(0, 0);
   get("cancel").focus({preventScroll:true});
-};
-get("cancel").onclick = () => {
+});
+if (canEdit) {
+  get("cancel").onclick = () => {
   if (confirm("返回时间轴将放弃编辑器中的未保存修改，确定返回吗？")) leaveEditor(selected);
 };
 get("import-legacy").onclick = () => {
@@ -333,7 +338,7 @@ get("form").addEventListener("submit", async event => {
   try {
     const response = await fetch(apiUrl, {
       method: "PUT", credentials: "same-origin", redirect: "error",
-      headers: { "Content-Type": "application/json", [page.dataset.csrfHeader]: page.dataset.csrfToken },
+      headers: { "Content-Type": "application/json", [get("editor").dataset.csrfHeader]: get("editor").dataset.csrfToken },
       body: JSON.stringify({ version, nodes: updated })
     });
     if (response.status === 409) {
@@ -361,5 +366,6 @@ get("form").addEventListener("submit", async event => {
     updateRows();
   }
 });
+}
 render(0);
 loadShared();

@@ -21,6 +21,7 @@
                     <a th:href="@{/}">工作台</a>
                     <a th:href="@{/posts(kind='BLOG')}">文章专区</a>
                     <a th:href="@{/posts(kind='VIDEO')}">视频专区</a>
+                    <a th:href="@{/guides}">攻略专区</a>
                     <a th:href="@{/works}">个人作品</a>
                     <a th:href="@{/profile}">个人信息</a>
                     <a th:href="@{/friends}">奥拉伙伴</a>
@@ -29,6 +30,12 @@
                     <a th:if="${currentUser != null and currentUser.admin}" th:href="@{/admin}">管理中心</a>
                 </nav>
                 <div class="account-area" th:if="${currentUser != null}">
+                    <form th:if="${allGroups != null and !allGroups.isEmpty()}" th:action="@{/switch-group}" method="post" class="group-switch-form">
+                        <select name="groupId" class="group-switch-select" onchange="this.form.submit()" th:attr="aria-label='切换群组'">
+                            <option th:each="g : ${allGroups}" th:value="${g.id}" th:text="${g.name}"
+                                    th:selected="${currentGroup != null and currentGroup.id == g.id}"></option>
+                        </select>
+                    </form>
                     <span class="user-chip"><span class="user-dot"></span><span th:text="${currentUser.username}"></span></span>
                     <form th:action="@{/logout}" method="post"><button class="btn-ghost">退出</button></form>
                 </div>

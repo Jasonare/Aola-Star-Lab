@@ -43,6 +43,12 @@ public class FileStore {
     private final String bucket;
     private final boolean imageCosRequired;
 
+    private static final org.slf4j.Logger LOGGER = org.slf4j.LoggerFactory.getLogger(FileStore.class);
+    private final java.util.concurrent.Semaphore coverSlots = new java.util.concurrent.Semaphore(2);
+
+    @Value("${app.ffmpeg-path:ffmpeg}")
+    private String ffmpegPath = "ffmpeg";
+
     @Autowired
     public FileStore(@Value("${app.storage}") String location,
             @Value("${app.video-storage:./data/vedios}") String videoLocation,
@@ -100,6 +106,7 @@ public class FileStore {
     public Stored save(MultipartFile file, String category) throws IOException {
         long maxSize = switch (category) {
             case "video" -> 250L * 1024 * 1024;
+            case "cover" -> 2L * 1024 * 1024;
             case "resource" -> 5L * 1024 * 1024 * 1024;
             default -> 100L * 1024 * 1024;
         };
@@ -116,7 +123,7 @@ public class FileStore {
             head = in.readNBytes(16);
         }
         String detectedImageType = detectImageType(head);
-        if (category.equals("image") && detectedImageType != null) {
+        if ((category.equals("image") || category.equals("cover")) && detectedImageType != null) {
             ext = switch (detectedImageType) {
                 case "image/png" -> "png";
                 case "image/jpeg" -> "jpg";
@@ -124,9 +131,10 @@ public class FileStore {
                 default -> ext;
             };
         }
-        boolean validMp4 = ext.equals("mp4") && hasValidMp4Structure(file);
+        boolean imageUpload = category.equals("image") || category.equals("cover");
+        boolean validMp4 = !imageUpload && ext.equals("mp4") && hasValidMp4Structure(file);
         // 图片类型依据内容签名识别，避免文件扩展名和真实格式不同导致误拒。
-        String type = category.equals("image") ? detectedImageType : switch (ext) {
+        String type = imageUpload ? detectedImageType : switch (ext) {
             case "png" -> "image/png".equals(detectedImageType) ? "image/png" : null;
             case "jpg", "jpeg" -> "image/jpeg".equals(detectedImageType) ? "image/jpeg" : null;
             case "webp" -> "image/webp".equals(detectedImageType) ? "image/webp" : null;
@@ -140,7 +148,7 @@ public class FileStore {
             case "exe" -> starts(head, new int[]{77, 90}) ? "application/octet-stream" : null;
             default -> null;
         };
-        if (type == null || (category.equals("image") && !type.startsWith("image/"))
+        if (type == null || (imageUpload && !type.startsWith("image/"))
                 || (category.equals("video") && !type.equals("video/mp4"))) {
             throw new IllegalArgumentException("不支持的文件类型或文件内容不匹配");
         }
@@ -246,6 +254,61 @@ public class FileStore {
             }
         }
         return true;
+    }
+
+    public Optional<Stored> createVideoCover(String videoKey) {
+        if (isCosKey(videoKey)) {
+            return Optional.empty();
+        }
+        boolean acquired = false;
+        Process process = null;
+        Path temporary = null;
+        try {
+            acquired = coverSlots.tryAcquire(5, java.util.concurrent.TimeUnit.SECONDS);
+            if (!acquired) {
+                LOGGER.warn("截取视频首帧失败：处理队列繁忙");
+                return Optional.empty();
+            }
+            Resource video = load(videoKey);
+            temporary = Files.createTempFile(root, ".cover-", ".jpg");
+            process = new ProcessBuilder(ffmpegPath, "-nostdin", "-hide_banner", "-loglevel", "error",
+                    "-protocol_whitelist", "file", "-f", "mov", "-enable_drefs", "0", "-threads", "1", "-i",
+                    video.getFile().getAbsolutePath(), "-map", "0:V:0", "-frames:v", "1",
+                    "-filter_threads", "1", "-vf", "scale=640:640:force_original_aspect_ratio=decrease:force_divisible_by=2",
+                    "-threads", "1", "-c:v", "mjpeg", "-q:v", "5", "-f", "image2", "-update", "1",
+                    "-y", temporary.toString())
+                    .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                    .redirectError(ProcessBuilder.Redirect.DISCARD)
+                    .start();
+            if (!process.waitFor(30, java.util.concurrent.TimeUnit.SECONDS) || process.exitValue() != 0
+                    || Files.size(temporary) == 0 || Files.size(temporary) > 2L * 1024 * 1024) {
+                LOGGER.warn("截取视频首帧失败：无法解码视频或处理超时");
+                return Optional.empty();
+            }
+            String key = UUID.randomUUID().toString();
+            Files.move(temporary, root.resolve(key));
+            return Optional.of(new Stored(key, "image/jpeg"));
+        } catch (InterruptedException exception) {
+            Thread.currentThread().interrupt();
+            return Optional.empty();
+        } catch (IOException | IllegalArgumentException exception) {
+            LOGGER.warn("截取视频首帧失败，请检查 FFmpeg 配置和视频文件：{}", exception.getMessage());
+            return Optional.empty();
+        } finally {
+            if (process != null && process.isAlive()) {
+                process.destroyForcibly();
+            }
+            if (acquired) {
+                coverSlots.release();
+            }
+            if (temporary != null) {
+                try {
+                    Files.deleteIfExists(temporary);
+                } catch (IOException exception) {
+                    LOGGER.warn("清理临时视频封面失败", exception);
+                }
+            }
+        }
     }
 
     public Resource load(String key) {

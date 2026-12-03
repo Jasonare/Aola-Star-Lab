@@ -9,6 +9,7 @@ import com.aola.lab.Model.Folder;
 import com.aola.lab.Model.Friendship;
 import com.aola.lab.Model.Kind;
 import com.aola.lab.Model.LoginLog;
+import com.aola.lab.Model.PlatformGroup;
 import com.aola.lab.Model.Post;
 import com.aola.lab.Model.PostLike;
 import com.aola.lab.Model.ResourceFile;
@@ -22,6 +23,11 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 public class Repositories {
+    public interface Groups extends JpaRepository<PlatformGroup, Long> {
+        Optional<PlatformGroup> findByName(String name);
+        boolean existsByName(String name);
+    }
+
     public interface Users extends JpaRepository<User, Long> {
         Optional<User> findByUsername(String username);
 
@@ -49,6 +55,9 @@ public class Repositories {
 
         List<Post> findAllByOrderByUpdatedAtDesc();
 
+        @Query("select p from Post p where (:gid is null and p.group is null) or p.group.id = :gid order by p.updatedAt desc")
+        List<Post> findByGroupOrderByUpdatedAtDesc(@Param("gid") Long groupId);
+
         List<Post> findByUpdatedAtGreaterThanEqualAndUpdatedAtLessThanOrderByUpdatedAtDesc(
                 LocalDateTime from, LocalDateTime until);
 
@@ -60,6 +69,8 @@ public class Repositories {
 
         long countByAuthorAndKind(User user, Kind kind);
 
+        @Query("select count(p) from Post p where p.author = :user and p.kind = :kind and (p.group.id = :gid or (:gid is null and p.group is null))")
+        long countByAuthorAndKindAndGroup(@Param("user") User user, @Param("kind") Kind kind, @Param("gid") Long gid);
     }
 
     public interface PostLikes extends JpaRepository<PostLike, Long> {

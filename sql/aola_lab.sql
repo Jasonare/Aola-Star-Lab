@@ -1,6 +1,6 @@
 -- MySQL 8.0; execute only against the intended server and database.
 -- Existing databases are not altered. Existing tables cause an error.
--- For existing databases, run upgrade_post_comments.sql before deploying the updated application.
+-- For existing databases, apply the upgrade scripts for missing schema changes only.
 CREATE DATABASE IF NOT EXISTS `aola_lab`
     CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 USE `aola_lab`;
@@ -76,12 +76,16 @@ CREATE TABLE `posts` (
     `rejection_reason` VARCHAR(500),
     `file_key` VARCHAR(100),
     `file_type` VARCHAR(100),
+    `cover_key` VARCHAR(100),
+    `cover_type` VARCHAR(100),
     `ordered_images` TEXT,
     `view_count` BIGINT NOT NULL DEFAULT 0,
+    `group_id` BIGINT,
     `created_at` DATETIME(6) NOT NULL,
     `updated_at` DATETIME(6) NOT NULL,
     PRIMARY KEY (`id`),
-    CONSTRAINT `FK59ytrjv3ku2g82tyk9sou5lnr` FOREIGN KEY (`author_id`) REFERENCES `app_users` (`id`)
+    CONSTRAINT `FK59ytrjv3ku2g82tyk9sou5lnr` FOREIGN KEY (`author_id`) REFERENCES `app_users` (`id`),
+    CONSTRAINT `FK_posts_group` FOREIGN KEY (`group_id`) REFERENCES `platform_groups` (`id`) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 
 CREATE TABLE `post_tags` (
@@ -123,6 +127,39 @@ CREATE TABLE `resources` (
     `file_key` VARCHAR(100) NOT NULL,
     `file_type` VARCHAR(100) NOT NULL,
     `visible` BIT NOT NULL,
+    `group_id` BIGINT,
     PRIMARY KEY (`id`),
-    CONSTRAINT `FK1vip3yasb3769qv3v7lykvqm2` FOREIGN KEY (`folder_id`) REFERENCES `resource_folders` (`id`)
+    CONSTRAINT `FK1vip3yasb3769qv3v7lykvqm2` FOREIGN KEY (`folder_id`) REFERENCES `resource_folders` (`id`),
+    CONSTRAINT `FK_resources_group` FOREIGN KEY (`group_id`) REFERENCES `platform_groups` (`id`) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+
+CREATE TABLE `platform_groups` (
+    `id` BIGINT NOT NULL AUTO_INCREMENT,
+    `name` VARCHAR(50) NOT NULL,
+    `description` VARCHAR(200),
+    `created_at` DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    PRIMARY KEY (`id`),
+    CONSTRAINT `UK_platform_groups_name` UNIQUE (`name`)
+) ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+
+INSERT INTO `platform_groups` (`id`, `name`, `description`) VALUES (1, '回忆之风', '奥拉星怀旧社区默认群组');
+
+CREATE TABLE `guide_snapshot` (
+    `id` TINYINT NOT NULL,
+    `version` BIGINT NOT NULL,
+    `nodes_json` LONGTEXT NOT NULL,
+    `group_id` BIGINT,
+    PRIMARY KEY (`id`),
+    CONSTRAINT `FK_guide_snapshot_group` FOREIGN KEY (`group_id`) REFERENCES `platform_groups` (`id`) ON DELETE CASCADE,
+    CONSTRAINT `CHK_guide_snapshot_version` CHECK (`version` >= 0)
+) ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+
+INSERT INTO `guide_snapshot` (`id`, `version`, `nodes_json`, `group_id`) VALUES (1, 0, '[]', 1);
+
+CREATE TABLE `guide_images` (
+    `id` CHAR(36) NOT NULL,
+    `file_key` VARCHAR(100) NOT NULL,
+    `mime_type` VARCHAR(32) NOT NULL,
+    PRIMARY KEY (`id`),
+    CONSTRAINT `CHK_guide_images_mime` CHECK (`mime_type` IN ('image/jpeg', 'image/png', 'image/webp'))
 ) ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;

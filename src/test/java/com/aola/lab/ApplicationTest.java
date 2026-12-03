@@ -88,6 +88,71 @@ class ApplicationTest {
         users.save(admin);
     }
 
+    @Test
+    @org.springframework.test.context.jdbc.Sql(statements = {
+            "CREATE TABLE IF NOT EXISTS platform_groups (id BIGINT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(50), description VARCHAR(200), created_at TIMESTAMP)",
+            "MERGE INTO platform_groups (id, name) KEY(id) VALUES (1, '回忆之风')",
+            "CREATE TABLE IF NOT EXISTS guide_snapshot (id TINYINT PRIMARY KEY, version BIGINT, nodes_json CLOB, group_id BIGINT)",
+            "MERGE INTO guide_snapshot KEY(id) VALUES (1, 0, '[]', 1)",
+            "CREATE TABLE IF NOT EXISTS guide_images (id CHAR(36) PRIMARY KEY, file_key VARCHAR(100), mime_type VARCHAR(32))"
+    })
+    void guideDirectoryAndMixedContentRequireAdminToEdit() throws Exception {
+        var adminSession = user("adminuser").roles("ADMIN");
+        var reader = user("other").roles("USER");
+        mvc.perform(get("/lab/guides").contextPath("/lab").with(reader))
+                .andExpect(status().isOk())
+                .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("id=\"guide-edit-toggle\""))))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("/lab/guides/images/")));
+        mvc.perform(get("/guides").with(adminSession)).andExpect(status().isOk())
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("id=\"guide-sidebar-admin\"")));
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put("/guides/api")
+                .with(reader).with(csrf()).contentType("application/json").content("{\"version\":0,\"nodes\":[]}"))
+                .andExpect(status().isForbidden());
+
+        var png = new MockMultipartFile("file", "guide.png", "image/png", java.util.Base64.getDecoder().decode(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a8t0AAAAASUVORK5CYII="));
+        mvc.perform(multipart("/guides/api/images").file(png).with(reader).with(csrf()))
+                .andExpect(status().isForbidden());
+        String upload = mvc.perform(multipart("/guides/api/images").file(png).with(adminSession).with(csrf()))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        String imageId = new com.fasterxml.jackson.databind.ObjectMapper().readTree(upload).get("id").asText();
+        String fileKey = jdbc.queryForObject("SELECT file_key FROM guide_images WHERE id = ?", String.class, imageId);
+        try {
+            String root = java.util.UUID.randomUUID().toString();
+            String child = java.util.UUID.randomUUID().toString();
+            String nodes = """
+                    [{"id":"%s","parentId":null,"title":"游戏入门","blocks":[]},
+                     {"id":"%s","parentId":"%s","title":"攻略示例","blocks":[
+                      {"type":"paragraph","text":"第一段"},
+                      {"type":"image","imageId":"%s","width":45},
+                      {"type":"note","text":"第二段"}]}]
+                    """.formatted(root, child, root, imageId);
+            String snapshot = "{\"version\":0,\"nodes\":" + nodes + "}";
+            mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put("/guides/api")
+                    .with(adminSession).contentType("application/json").content(snapshot))
+                    .andExpect(status().isForbidden());
+            mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put("/guides/api")
+                    .with(adminSession).with(csrf()).contentType("application/json").content(snapshot))
+                    .andExpect(status().isOk());
+            mvc.perform(get("/guides/api").with(reader)).andExpect(status().isOk())
+                    .andExpect(content().json("{\"version\":1,\"nodes\":" + nodes + "}",
+                            org.springframework.test.json.JsonCompareMode.STRICT));
+            mvc.perform(get("/guides/images/{id}", imageId).with(reader)).andExpect(status().isOk())
+                    .andExpect(content().contentType("image/png")).andExpect(content().bytes(png.getBytes()));
+            mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put("/guides/api")
+                    .with(adminSession).with(csrf()).contentType("application/json").content(snapshot))
+                    .andExpect(status().isConflict());
+            String third = ", {\"id\":\"%s\",\"parentId\":\"%s\",\"title\":\"三级\",\"blocks\":[]}]"
+                    .formatted(java.util.UUID.randomUUID(), child);
+            String invalid = "{\"version\":1,\"nodes\":" + nodes.stripTrailing().replaceFirst("\\]$", "") + third + "}";
+            mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put("/guides/api")
+                    .with(adminSession).with(csrf()).contentType("application/json").content(invalid))
+                    .andExpect(status().isBadRequest());
+        } finally {
+            files.delete(fileKey);
+        }
+    }
+
     private Post createPost(Review status, Visibility visibility) {
         Post p = new Post();
         p.setAuthor(author);
@@ -395,7 +460,35 @@ class ApplicationTest {
         video.setKind(Kind.VIDEO);
         video.setFileKey(stored.key());
         video.setFileType(stored.type());
+        byte[] coverBytes = {(byte) 137, 80, 78, 71, 13, 10, 26, 10, 1};
+        FileStore.Stored cover = files.save(new MockMultipartFile("cover", "cover.png", "image/png", coverBytes), "cover");
+        video.setCoverKey(cover.key());
+        video.setCoverType(cover.type());
         posts.saveAndFlush(video);
+        try {
+            mvc.perform(get("/posts/{id}/cover", video.getId()).with(user("other").roles("USER")))
+                    .andExpect(status().isOk()).andExpect(content().contentType("image/png"))
+                    .andExpect(content().bytes(coverBytes));
+            mvc.perform(get("/lab/posts/{id}", video.getId()).contextPath("/lab").with(user("author").roles("USER")))
+                    .andExpect(status().isOk())
+                    .andExpect(content().string(org.hamcrest.Matchers.containsString("preload=\"none\"")))
+                    .andExpect(content().string(org.hamcrest.Matchers.containsString(
+                            "poster=\"/lab/posts/" + video.getId() + "/cover\"")));
+            video.setVisibility(Visibility.PRIVATE);
+            posts.saveAndFlush(video);
+            mvc.perform(get("/posts/{id}/cover", video.getId()).with(user("other").roles("USER")))
+                    .andExpect(status().isForbidden());
+            video.setVisibility(Visibility.PUBLIC);
+            posts.saveAndFlush(video);
+        } finally {
+            files.delete(cover.key());
+        }
+        mvc.perform(get("/posts?kind=VIDEO").with(user("author").roles("USER")))
+                .andExpect(status().isOk())
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("/posts/" + video.getId() + "/cover")))
+                .andExpect(content().string(org.hamcrest.Matchers.not(
+                        org.hamcrest.Matchers.containsString("/posts/" + video.getId() + "/file"))))
+                .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("<video"))));
 
         mvc.perform(get("/posts/{id}/file", video.getId()).with(user("author").roles("USER")))
                 .andExpect(status().isOk())
@@ -857,6 +950,13 @@ class ApplicationTest {
     }
 
     @Test
+    @org.springframework.test.context.jdbc.Sql(
+            statements = {
+                    "CREATE TABLE IF NOT EXISTS chronicle_snapshot (id TINYINT PRIMARY KEY, version BIGINT NOT NULL, nodes_json CLOB NOT NULL)",
+                    "MERGE INTO chronicle_snapshot (id, version, nodes_json) KEY (id) VALUES (1, 0, '[]')"
+            },
+            config = @org.springframework.test.context.jdbc.SqlConfig(transactionMode =
+                    org.springframework.test.context.jdbc.SqlConfig.TransactionMode.ISOLATED))
     void chroniclePageUsesSharedNavigationAndScopedStaticAssets() throws Exception {
         mvc.perform(get("/chronicle").with(user("author").roles("USER")))
                 .andExpect(status().isOk())
@@ -881,6 +981,19 @@ class ApplicationTest {
         mvc.perform(get("/chronicle/app.js").with(user("author").roles("USER")))
                 .andExpect(status().isOk())
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("assetBase")));
+        mvc.perform(get("/chronicle").with(user("author").roles("USER")))
+                .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("id=\"open-editor\""))))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("id=\"viewport\"")));
+        mvc.perform(get("/chronicle").with(user("adminuser").roles("ADMIN")))
+                .andExpect(status().isOk())
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("id=\"open-editor\"")));
+        String snapshot = "{\"version\":0,\"nodes\":[]}";
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put("/chronicle/api")
+                .with(user("author").roles("USER")).with(csrf()).contentType("application/json").content(snapshot))
+                .andExpect(status().isForbidden());
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put("/chronicle/api")
+                .with(user("adminuser").roles("ADMIN")).with(csrf()).contentType("application/json").content(snapshot))
+                .andExpect(status().isOk());
         mvc.perform(get("/chronicle/style.css").with(user("author").roles("USER")))
                 .andExpect(status().isOk())
                 .andExpect(content().string(org.hamcrest.Matchers.containsString(".chronicle-page .entry .card{max-width:none;")));

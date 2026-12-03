@@ -27,12 +27,13 @@ spring:
       max-file-size: 5GB
       max-request-size: 5GB
 server:
-  port: 8082
+  port: 8083
   error:
     include-message: never
 app:
   storage: '${APP_STORAGE:./data/uploads}'
   video-storage: '${APP_VIDEO_STORAGE:./data/vedios}'
+  ffmpeg-path: '${APP_FFMPEG_PATH:ffmpeg}'
   cos:
     enabled: true
     image-required: true

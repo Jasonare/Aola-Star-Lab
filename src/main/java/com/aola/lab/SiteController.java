@@ -3,6 +3,7 @@ package com.aola.lab;
 import com.aola.lab.Model.Comment;
 import com.aola.lab.Model.Folder;
 import com.aola.lab.Model.Kind;
+import com.aola.lab.Model.PlatformGroup;
 import com.aola.lab.Model.Post;
 import com.aola.lab.Model.ResourceFile;
 import com.aola.lab.Model.Review;
@@ -12,6 +13,7 @@ import com.aola.lab.Model.Visibility;
 import com.aola.lab.Repositories.Comments;
 import com.aola.lab.Repositories.Folders;
 import com.aola.lab.Repositories.Friendships;
+import com.aola.lab.Repositories.Groups;
 import com.aola.lab.Repositories.Logs;
 import com.aola.lab.Repositories.PostLikes;
 import com.aola.lab.Repositories.Posts;
@@ -32,6 +34,7 @@ import java.util.Comparator;
 import java.util.Locale;
 import java.util.NoSuchElementException;
 
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.core.io.Resource;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ContentDisposition;
@@ -68,10 +71,13 @@ public class SiteController {
     private final PostLikes postLikes;
     private final Folders folders;
     private final Resources resources;
+    private final Groups groups;
     private final FileStore files;
+    private final JdbcTemplate jdbc;
 
     public SiteController(LabService service, Users users, Logs logs, Friendships friends, Posts posts, Tags tags,
-            Comments comments, PostLikes postLikes, Folders folders, Resources resources, FileStore files) {
+            Comments comments, PostLikes postLikes, Folders folders, Resources resources, Groups groups, FileStore files,
+            JdbcTemplate jdbc) {
         this.service = service;
         this.users = users;
         this.logs = logs;
@@ -82,7 +88,9 @@ public class SiteController {
         this.postLikes = postLikes;
         this.folders = folders;
         this.resources = resources;
+        this.groups = groups;
         this.files = files;
+        this.jdbc = jdbc;
     }
 
     private User current(Authentication auth) {
@@ -92,6 +100,42 @@ public class SiteController {
     @ModelAttribute("currentUser")
     public User currentUser(Authentication auth) {
         return auth == null || !auth.isAuthenticated() || auth.getName().equals("anonymousUser") ? null : current(auth);
+    }
+
+    @ModelAttribute("allGroups")
+    public List<PlatformGroup> allGroups() {
+        return groups.findAll();
+    }
+
+    @ModelAttribute("currentGroup")
+    public PlatformGroup currentGroup(jakarta.servlet.http.HttpSession session) {
+        Long gid = session == null ? null : (Long) session.getAttribute("currentGroupId");
+        if (gid != null) {
+            return groups.findById(gid).orElse(null);
+        }
+        // Default to first group (回忆之风)
+        List<PlatformGroup> all = groups.findAll();
+        if (!all.isEmpty()) {
+            PlatformGroup first = all.get(0);
+            if (session != null) session.setAttribute("currentGroupId", first.getId());
+            return first;
+        }
+        return null;
+    }
+
+    @PostMapping("/switch-group")
+    public String switchGroup(@RequestParam Long groupId, jakarta.servlet.http.HttpSession session,
+            jakarta.servlet.http.HttpServletRequest request) {
+        if (groups.findById(groupId).isPresent()) {
+            session.setAttribute("currentGroupId", groupId);
+        }
+        String referer = request.getHeader("Referer");
+        return "redirect:" + (referer != null && !referer.isEmpty() ? referer : "/");
+    }
+
+    private Long currentGroupId(Model model) {
+        PlatformGroup g = (PlatformGroup) model.getAttribute("currentGroup");
+        return g == null ? null : g.getId();
     }
 
     @GetMapping("/login")
@@ -151,13 +195,14 @@ public class SiteController {
     @GetMapping("/")
     public String dashboard(Authentication auth, jakarta.servlet.http.HttpServletRequest request, Model model) {
         User user = current(auth);
+        Long gid = currentGroupId(model);
         jakarta.servlet.http.HttpSession session = request.getSession(false);
         if (session != null && Boolean.TRUE.equals(session.getAttribute("showLoginWelcome"))) {
             model.addAttribute("showLoginWelcome", true);
             session.removeAttribute("showLoginWelcome");
         }
-        model.addAttribute("blogCount", posts.countByAuthorAndKind(user, Kind.BLOG));
-        model.addAttribute("videoCount", posts.countByAuthorAndKind(user, Kind.VIDEO));
+        model.addAttribute("blogCount", posts.countByAuthorAndKindAndGroup(user, Kind.BLOG, gid));
+        model.addAttribute("videoCount", posts.countByAuthorAndKindAndGroup(user, Kind.VIDEO, gid));
         model.addAttribute("totalViews", posts.findByAuthorAndKindOrderByUpdatedAtDesc(user, Kind.BLOG).stream()
                 .mapToLong(Post::getViewCount).sum()
                 + posts.findByAuthorAndKindOrderByUpdatedAtDesc(user, Kind.VIDEO).stream()
@@ -232,7 +277,7 @@ public class SiteController {
                 ? posts.findByUpdatedAtGreaterThanEqualAndUpdatedAtLessThanOrderByUpdatedAtDesc(fromTime, untilTime)
                 : fromTime != null ? posts.findByUpdatedAtGreaterThanEqualOrderByUpdatedAtDesc(fromTime)
                 : untilTime != null ? posts.findByUpdatedAtLessThanOrderByUpdatedAtDesc(untilTime)
-                : posts.findAllByOrderByUpdatedAtDesc();
+                : posts.findByGroupOrderByUpdatedAtDesc(currentGroupId(model));
         List<Post> visiblePosts = source.stream()
                 .filter(post -> service.canView(user, post))
                 .filter(post -> kind == null || post.getKind() == kind)
@@ -298,12 +343,24 @@ public class SiteController {
             @RequestParam(required = false) List<Integer> retainedImageIndexes,
             @RequestParam(required = false, defaultValue = "false") boolean imageOrderProvided,
             @RequestParam(required = false) List<String> imageOrder,
+            @RequestParam(required = false) MultipartFile cover,
             @RequestParam(required = false) List<MultipartFile> files)
             throws IOException {
         User user = current(auth);
+        if (kind == null) {
+            throw new IllegalArgumentException("内容类型无效");
+        }
         Post post = id == null ? new Post() : service.ownedPost(user, id);
-        List<String> removedImageKeys = new ArrayList<>();
+        if (id != null && post.getKind() != kind) {
+            throw new IllegalArgumentException("内容类型无效");
+        }
+        boolean hasCover = cover != null && !cover.isEmpty();
+        if (hasCover && kind != Kind.VIDEO) {
+            throw new IllegalArgumentException("只有视频可以上传封面");
+        }
+        List<String> removedFileKeys = new ArrayList<>();
         List<FileStore.Stored> uploaded = new ArrayList<>();
+        boolean coverGenerationFailed = false;
         try {
             List<MultipartFile> incoming = files == null ? List.of() : files.stream().filter(file -> !file.isEmpty()).toList();
             if (kind == Kind.BLOG) {
@@ -350,7 +407,7 @@ public class SiteController {
                     }
                 }
                 for (int i = 0; i < originalKeys.size(); i++) {
-                    if (!oldIndexes.contains(i)) removedImageKeys.add(originalKeys.get(i));
+                    if (!oldIndexes.contains(i)) removedFileKeys.add(originalKeys.get(i));
                 }
                 post.setOrderedImageLists(keys, types);
                 post.setFileKey(null);
@@ -361,25 +418,49 @@ public class SiteController {
                 MultipartFile file = incoming.get(0);
                 FileStore.Stored saved = this.files.save(file, "video");
                 uploaded.add(saved);
+                if (post.getFileKey() != null) {
+                    removedFileKeys.add(post.getFileKey());
+                }
                 post.setFileKey(saved.key());
                 post.setFileType(saved.type());
+            }
+            if (kind == Kind.VIDEO) {
+                FileStore.Stored savedCover = null;
+                if (hasCover) {
+                    savedCover = this.files.save(cover, "cover");
+                } else if (post.getFileKey() != null && (!incoming.isEmpty() || post.getCoverKey() == null)) {
+                    savedCover = this.files.createVideoCover(post.getFileKey()).orElse(null);
+                    coverGenerationFailed = savedCover == null;
+                }
+                if (savedCover != null) {
+                    uploaded.add(savedCover);
+                    if (post.getCoverKey() != null) {
+                        removedFileKeys.add(post.getCoverKey());
+                    }
+                    post.setCoverKey(savedCover.key());
+                    post.setCoverType(savedCover.type());
+                }
             }
             service.savePost(post, user, kind, title, body, visibility, tagIds);
         } catch (RuntimeException | IOException e) {
             for (FileStore.Stored file : uploaded) {
-                this.files.delete(file.key());
+                try {
+                    this.files.delete(file.key());
+                } catch (RuntimeException | IOException cleanupError) {
+                    e.addSuppressed(cleanupError);
+                }
             }
             throw e;
         }
-        for (String removedImageKey : removedImageKeys) {
+        for (String removedFileKey : new java.util.LinkedHashSet<>(removedFileKeys)) {
             try {
-                this.files.delete(removedImageKey);
+                this.files.delete(removedFileKey);
             } catch (RuntimeException | IOException e) {
                 org.slf4j.LoggerFactory.getLogger(SiteController.class)
-                        .warn("清理已移除的文章图片失败: {}", removedImageKey, e);
+                        .warn("清理已替换的媒体文件失败: {}", removedFileKey, e);
             }
         }
-        return "redirect:/posts/" + post.getId() + "?published";
+        return "redirect:/posts/" + post.getId() + "?published" + (coverGenerationFailed ? "&coverWarning" : "");
     }
 
     @GetMapping("/posts/{id}")
@@ -503,6 +584,23 @@ public class SiteController {
                 .body(range);
     }
 
+    @GetMapping("/posts/{id}/cover")
+    public ResponseEntity<Resource> postCover(Authentication auth, @PathVariable Long id) {
+        Post post = service.visiblePost(current(auth), id);
+        if (post.getKind() != Kind.VIDEO) {
+            throw new IllegalArgumentException("视频封面不存在");
+        }
+        if (post.getCoverKey() == null || post.getCoverType() == null) {
+            throw new IllegalArgumentException("视频封面不存在");
+        }
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore())
+                .header("X-Content-Type-Options", "nosniff")
+                .header(HttpHeaders.CONTENT_DISPOSITION, "inline")
+                .contentType(MediaType.parseMediaType(post.getCoverType()))
+                .body(files.load(post.getCoverKey()));
+    }
+
     @GetMapping("/posts/{id}/images/{index}")
     public ResponseEntity<Resource> postImage(Authentication auth, @PathVariable Long id, @PathVariable int index) {
         Post post = service.visiblePost(current(auth), id);
@@ -563,6 +661,7 @@ public class SiteController {
         model.addAttribute("folders", folders.findByParentIsNullOrderByNameAsc());
         model.addAttribute("allFolders", folders.findAll());
         model.addAttribute("foldersForUpload", folders.findAll());
+        model.addAttribute("adminGroups", groups.findAll());
         return "admin";
     }
 
@@ -673,6 +772,46 @@ public class SiteController {
         resource.setVisible(!resource.isVisible());
         resources.save(resource);
         return "redirect:/resources";
+    }
+
+    /* ---- Group management ---- */
+    @PostMapping("/admin/groups")
+    public String addGroup(@RequestParam String name, @RequestParam(required = false) String description) {
+        name = name.trim();
+        if (name.isEmpty() || name.length() > 50 || groups.existsByName(name)) {
+            throw new IllegalArgumentException("群组名称无效或已存在");
+        }
+        PlatformGroup group = new PlatformGroup();
+        group.setName(name);
+        group.setDescription(description == null || description.isBlank() ? null : description.trim());
+        groups.save(group);
+        return "redirect:/admin?tab=groups-tab";
+    }
+
+    @PostMapping("/admin/groups/{id}/edit")
+    public String editGroup(@PathVariable Long id, @RequestParam String name,
+            @RequestParam(required = false) String description) {
+        PlatformGroup group = groups.findById(id).orElseThrow();
+        name = name.trim();
+        if (name.isEmpty() || name.length() > 50
+                || (groups.existsByName(name) && !group.getName().equals(name))) {
+            throw new IllegalArgumentException("群组名称无效或已存在");
+        }
+        group.setName(name);
+        group.setDescription(description == null || description.isBlank() ? null : description.trim());
+        groups.save(group);
+        return "redirect:/admin?tab=groups-tab";
+    }
+
+    @Transactional
+    @PostMapping("/admin/groups/{id}/delete")
+    public String deleteGroup(@PathVariable Long id) {
+        PlatformGroup group = groups.findById(id).orElseThrow();
+        // Unbind content before deleting
+        jdbc.update("UPDATE posts SET group_id = NULL WHERE group_id = ?", id);
+        jdbc.update("UPDATE resources SET group_id = NULL WHERE group_id = ?", id);
+        groups.delete(group);
+        return "redirect:/admin?tab=groups-tab";
     }
 
     @ExceptionHandler(IllegalArgumentException.class)
