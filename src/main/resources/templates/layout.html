@@ -2,7 +2,7 @@
 <html lang="zh-CN" xmlns:th="http://www.thymeleaf.org">
     <head th:fragment="head(title)">
         <meta charset="UTF-8">
-        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=yes, maximum-scale=5">
         <title th:text="${title} + ' · 奥拉星怀旧社区'">奥拉星怀旧社区</title>
         <link rel="preconnect" href="https://fonts.googleapis.com">
         <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -11,35 +11,134 @@
         <link rel="stylesheet" th:href="@{/css/app.css}">
     </head>
     <body>
-        <header class="site-header" th:fragment="nav">
-            <div class="container header-inner">
-                <a class="brand" th:href="@{/}">
-                    <span class="brand-mark">✦</span>
-                    <span><strong>奥拉星</strong><small>怀旧社区</small></span>
-                </a>
-                <nav class="primary-nav" aria-label="主导航">
-                    <a th:href="@{/}">工作台</a>
-                    <a th:href="@{/posts(kind='BLOG')}">文章专区</a>
-                    <a th:href="@{/posts(kind='VIDEO')}">视频专区</a>
-                    <a th:href="@{/guides}">攻略专区</a>
-                    <a th:href="@{/works}">个人作品</a>
-                    <a th:href="@{/profile}">个人信息</a>
-                    <a th:href="@{/friends}">奥拉伙伴</a>
-                    <a th:href="@{/resources}">资源中心</a>
-                    <a th:href="@{/chronicle}">奥拉编年史</a>
-                    <a th:if="${currentUser != null and currentUser.admin}" th:href="@{/admin}">管理中心</a>
-                </nav>
-                <div class="account-area" th:if="${currentUser != null}">
-                    <form th:if="${allGroups != null and !allGroups.isEmpty()}" th:action="@{/switch-group}" method="post" class="group-switch-form">
-                        <select name="groupId" class="group-switch-select" onchange="this.form.submit()" th:attr="aria-label='切换群组'">
-                            <option th:each="g : ${allGroups}" th:value="${g.id}" th:text="${g.name}"
-                                    th:selected="${currentGroup != null and currentGroup.id == g.id}"></option>
-                        </select>
-                    </form>
-                    <span class="user-chip"><span class="user-dot"></span><span th:text="${currentUser.username}"></span></span>
-                    <form th:action="@{/logout}" method="post"><button class="btn-ghost">退出</button></form>
+        <th:block th:fragment="nav">
+            <header class="site-header">
+                <div class="container header-inner">
+                    <a class="brand" th:href="@{/}">
+                        <span class="brand-mark">✦</span>
+                        <span><strong>奥拉星</strong><small>怀旧社区</small></span>
+                    </a>
+
+                    <button type="button" class="hamburger-toggle" id="hamburger-toggle" aria-label="导航菜单" aria-expanded="false">
+                        <span class="hamburger-line"></span>
+                        <span class="hamburger-line"></span>
+                        <span class="hamburger-line"></span>
+                    </button>
+
+                    <nav class="primary-nav" id="primary-nav" aria-label="主导航">
+                        <a th:href="@{/posts(kind='BLOG')}">文章专区</a>
+                        <a th:href="@{/posts(kind='VIDEO')}">视频专区</a>
+                        <a th:href="@{/guides}">攻略专区</a>
+                        <a th:href="@{/resources}">资源中心</a>
+                        <a th:href="@{/chronicle}">奥拉编年史</a>
+                        <a th:if="${currentUser != null and currentUser.admin}" th:href="@{/admin}">管理中心</a>
+                        <div class="nav-mobile-personal">
+                            <a th:href="@{/}"><i class="fa fa-dashboard"></i> 工作台</a>
+                            <a th:href="@{/works}"><i class="fa fa-folder-open-o"></i> 个人作品</a>
+                            <a th:href="@{/profile}"><i class="fa fa-user-o"></i> 个人信息</a>
+                            <a th:href="@{/friends}"><i class="fa fa-users"></i> 奥拉伙伴</a>
+                            <form th:action="@{/logout}" method="post">
+                                <button type="submit" class="nav-logout-btn"><i class="fa fa-sign-out"></i> 注销</button>
+                            </form>
+                        </div>
+                    </nav>
+
+                    <div class="nav-overlay" id="nav-overlay"></div>
+
+                    <div class="account-area" th:if="${currentUser != null}">
+                        <form th:if="${allGroups != null and !allGroups.isEmpty()}" th:action="@{/switch-group}" method="post" class="group-switch-form">
+                            <select name="groupId" class="group-switch-select" onchange="this.form.submit()" th:attr="aria-label='切换群组'">
+                                <option th:each="g : ${allGroups}" th:value="${g.id}" th:text="${g.name}"
+                                        th:selected="${currentGroup != null and currentGroup.id == g.id}"></option>
+                            </select>
+                        </form>
+
+                        <div class="user-dropdown" id="user-dropdown">
+                            <button type="button" class="user-dropdown-toggle" id="user-dropdown-toggle" aria-haspopup="true" aria-expanded="false">
+                                <span class="user-dot"></span>
+                                <span class="user-dropdown-name" th:text="${currentUser.username}"></span>
+                                <i class="fa fa-caret-down user-dropdown-caret"></i>
+                            </button>
+                            <div class="user-dropdown-menu" id="user-dropdown-menu" role="menu">
+                                <a th:href="@{/}" role="menuitem" class="user-menu-item"><i class="fa fa-dashboard"></i> 工作台</a>
+                                <a th:href="@{/works}" role="menuitem" class="user-menu-item"><i class="fa fa-folder-open-o"></i> 个人作品</a>
+                                <a th:href="@{/profile}" role="menuitem" class="user-menu-item"><i class="fa fa-user-o"></i> 个人信息</a>
+                                <a th:href="@{/friends}" role="menuitem" class="user-menu-item"><i class="fa fa-users"></i> 奥拉伙伴</a>
+                                <div class="user-menu-divider"></div>
+                                <form th:action="@{/logout}" method="post" class="user-menu-logout-form">
+                                    <button type="submit" role="menuitem" class="user-menu-item user-menu-logout"><i class="fa fa-sign-out"></i> 注销</button>
+                                </form>
+                            </div>
+                        </div>
+                    </div>
                 </div>
-            </div>
-        </header>
+            </header>
+
+            <script th:inline="javascript">
+                /*<![CDATA[*/
+                (function() {
+                    var hamburger = document.getElementById('hamburger-toggle');
+                    var nav = document.getElementById('primary-nav');
+                    var overlay = document.getElementById('nav-overlay');
+                    var dropdownToggle = document.getElementById('user-dropdown-toggle');
+                    var dropdownMenu = document.getElementById('user-dropdown-menu');
+
+                    function closeNav() {
+                        if (nav) nav.classList.remove('nav-open');
+                        if (hamburger) hamburger.setAttribute('aria-expanded', 'false');
+                        if (overlay) overlay.classList.remove('active');
+                    }
+
+                    function openNav() {
+                        if (nav) nav.classList.add('nav-open');
+                        if (hamburger) hamburger.setAttribute('aria-expanded', 'true');
+                        if (overlay) overlay.classList.add('active');
+                    }
+
+                    if (hamburger && nav) {
+                        hamburger.addEventListener('click', function(e) {
+                            e.stopPropagation();
+                            if (nav.classList.contains('nav-open')) { closeNav(); } else { openNav(); }
+                        });
+                    }
+
+                    if (overlay) {
+                        overlay.addEventListener('click', closeNav);
+                    }
+
+                    if (nav) {
+                        nav.querySelectorAll('a, button[type="submit"]').forEach(function(el) {
+                            el.addEventListener('click', function() {
+                                if (nav.classList.contains('nav-open')) closeNav();
+                            });
+                        });
+                    }
+
+                    if (dropdownToggle && dropdownMenu) {
+                        dropdownToggle.addEventListener('click', function(e) {
+                            e.stopPropagation();
+                            var isOpen = dropdownMenu.classList.contains('user-dropdown-open');
+                            if (isOpen) {
+                                dropdownMenu.classList.remove('user-dropdown-open');
+                                dropdownToggle.setAttribute('aria-expanded', 'false');
+                            } else {
+                                dropdownMenu.classList.add('user-dropdown-open');
+                                dropdownToggle.setAttribute('aria-expanded', 'true');
+                            }
+                        });
+
+                        document.addEventListener('click', function() {
+                            dropdownMenu.classList.remove('user-dropdown-open');
+                            dropdownToggle.setAttribute('aria-expanded', 'false');
+                        });
+
+                        dropdownMenu.addEventListener('click', function(e) {
+                            e.stopPropagation();
+                        });
+                    }
+                })();
+                /*]]>*/
+            </script>
+        </th:block>
     </body>
 </html>
