@@ -31,7 +31,7 @@
     const nameInput = document.getElementById('guide-name');
     const uploadInput = document.getElementById('guide-upload');
     const sidebarAdmin = document.getElementById('guide-sidebar-admin');
-    const sidebarNodeActions = document.querySelector('.guide-sidebar-node-actions');
+    const nodeActions = document.getElementById('guide-node-actions');
 
     /* ---- util ---- */
     const request = async (url, options = {}) => {
@@ -113,7 +113,7 @@
     function refreshSidebarAdmin() {
         if (!isAdmin) return;
         const node = selectedNode();
-        sidebarNodeActions.hidden = !node;
+        nodeActions.hidden = !node;
         document.getElementById('guide-add-child').disabled = !selectedId || !!(node && node.parentId);
         if (node) nameInput.value = node.title;
     }

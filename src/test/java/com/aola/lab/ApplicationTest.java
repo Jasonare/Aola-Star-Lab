@@ -90,8 +90,8 @@ class ApplicationTest {
 
     @Test
     @org.springframework.test.context.jdbc.Sql(statements = {
-            "CREATE TABLE IF NOT EXISTS platform_groups (id BIGINT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(50), description VARCHAR(200), created_at TIMESTAMP)",
-            "MERGE INTO platform_groups (id, name) KEY(id) VALUES (1, '回忆之风')",
+            "CREATE TABLE IF NOT EXISTS platform_groups (id BIGINT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(50), description VARCHAR(200), created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)",
+            "MERGE INTO platform_groups (id, name, created_at) KEY(id) VALUES (1, '回忆之风', CURRENT_TIMESTAMP)",
             "CREATE TABLE IF NOT EXISTS guide_snapshot (id TINYINT PRIMARY KEY, version BIGINT, nodes_json CLOB, group_id BIGINT)",
             "MERGE INTO guide_snapshot KEY(id) VALUES (1, 0, '[]', 1)",
             "CREATE TABLE IF NOT EXISTS guide_images (id CHAR(36) PRIMARY KEY, file_key VARCHAR(100), mime_type VARCHAR(32))"
