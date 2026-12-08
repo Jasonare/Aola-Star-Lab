@@ -4,6 +4,7 @@ import com.aola.lab.Model.Folder;
 import com.aola.lab.Model.Friendship;
 import com.aola.lab.Model.Kind;
 import com.aola.lab.Model.Post;
+import com.aola.lab.Model.PlatformGroup;
 import com.aola.lab.Model.PostLike;
 import com.aola.lab.Model.ResourceFile;
 import com.aola.lab.Model.Review;
@@ -472,6 +473,9 @@ class ApplicationTest {
 
     @Test
     void blogImagesCanBeAddedRetainedAndRemovedFromEditor() throws Exception {
+        PlatformGroup group = new PlatformGroup();
+        group.setName("测试群组");
+        groups.saveAndFlush(group);
         byte[] pngBytes = new byte[]{(byte) 137, 80, 78, 71, 13, 10, 26, 10, 1};
         MockMultipartFile firstImage = new MockMultipartFile("files", "first.png", "image/png", pngBytes);
         MockMultipartFile secondImage = new MockMultipartFile("files", "second.png", "image/png", pngBytes);
@@ -540,6 +544,9 @@ class ApplicationTest {
         blog.getImageKeys().add("legacy-second");
         blog.getImageTypes().add("image/jpeg");
         posts.saveAndFlush(blog);
+        PlatformGroup group = new PlatformGroup();
+        group.setName("排序测试群组");
+        blog.setGroup(groups.saveAndFlush(group));
         Long id = blog.getId();
         entityManager.clear();
         assertThat(posts.findById(id).orElseThrow().getOrderedImages()).isNull();
@@ -572,6 +579,9 @@ class ApplicationTest {
 
     @Test
     void videoEndpointSupportsByteRangesAfterVisibilityCheck() throws Exception {
+        PlatformGroup group = new PlatformGroup();
+        group.setName("视频测试群组");
+        groups.saveAndFlush(group);
         byte[] videoBytes = new byte[]{0, 0, 0, 16, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm', 1, 2, 3, 4,
                 0, 0, 0, 9, 'm', 'd', 'a', 't', 5,
                 0, 0, 0, 8, 'm', 'o', 'o', 'v'};
@@ -580,6 +590,7 @@ class ApplicationTest {
         videoBytes = java.nio.file.Files.readAllBytes(files.load(stored.key()).getFile().toPath());
         Post video = createPost(Review.APPROVED, Visibility.PUBLIC);
         video.setKind(Kind.VIDEO);
+        video.setGroup(group);
         video.setFileKey(stored.key());
         video.setFileType(stored.type());
         byte[] coverBytes = {(byte) 137, 80, 78, 71, 13, 10, 26, 10, 1};
@@ -876,10 +887,15 @@ class ApplicationTest {
 
     @Test
     void contentAndResourceWorkflows() throws Exception {
+        PlatformGroup group = new PlatformGroup();
+        group.setName("测试群组");
+        groups.saveAndFlush(group);
         mvc.perform(multipart("/posts/save").with(user("author").roles("USER")).with(csrf()).param("kind", "BLOG")
                 .param("title", "奥拉星新篇").param("body", "你好").param("visibility", "PUBLIC"))
                 .andExpect(status().is3xxRedirection());
         Post blog = posts.findAll().get(0);
+        assertThat(jdbc.queryForObject("SELECT group_id FROM posts WHERE id = ?", Long.class, blog.getId()))
+                .isEqualTo(group.getId());
         assertThat(blog.getReview()).isEqualTo(Review.PENDING);
         mvc.perform(post("/admin/review/{id}", blog.getId()).with(user("adminuser").roles("ADMIN")).with(csrf())
                 .param("approve", "true"))
@@ -903,10 +919,21 @@ class ApplicationTest {
         mvc.perform(get("/posts").with(user("other").roles("USER")).param("q", "奥拉星"))
                 .andExpect(status().isOk())
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("奥拉星新篇")));
-        mvc.perform(multipart("/posts/save").file(blogImage).with(user("author").roles("USER")).with(csrf())
+        PlatformGroup editedBlogGroup = new PlatformGroup();
+        editedBlogGroup.setName("文章编辑群组");
+        groups.saveAndFlush(editedBlogGroup);
+        var blogSession = new org.springframework.mock.web.MockHttpSession();
+        mvc.perform(post("/switch-group").session(blogSession).with(user("author")).with(csrf())
+                        .param("groupId", editedBlogGroup.getId().toString()))
+                .andExpect(status().is3xxRedirection());
+        mvc.perform(multipart("/posts/save").file(blogImage).session(blogSession)
+                .with(user("author").roles("USER")).with(csrf())
                 .param("id", blog.getId().toString()).param("kind", "BLOG").param("title", "奥拉星新篇")
                 .param("body", "你好").param("visibility", "PUBLIC"))
                 .andExpect(status().is3xxRedirection());
+        posts.flush();
+        assertThat(jdbc.queryForObject("SELECT group_id FROM posts WHERE id = ?", Long.class, blog.getId()))
+                .isEqualTo(editedBlogGroup.getId());
         mvc.perform(get("/posts/{id}/edit", blog.getId()).with(user("author").roles("USER")))
                 .andExpect(status().isOk())
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("/posts/" + blog.getId() + "/images/0")));
@@ -916,13 +943,22 @@ class ApplicationTest {
         Tag videoTag = new Tag();
         videoTag.setName("攻略");
         videoTag = tags.saveAndFlush(videoTag);
-        mvc.perform(multipart("/posts/save").file(video).with(user("author").roles("USER")).with(csrf())
+        PlatformGroup videoGroup = new PlatformGroup();
+        videoGroup.setName("切换后的群组");
+        groups.saveAndFlush(videoGroup);
+        var groupSession = new org.springframework.mock.web.MockHttpSession();
+        mvc.perform(post("/switch-group").session(groupSession).with(user("author")).with(csrf())
+                        .param("groupId", videoGroup.getId().toString()))
+                .andExpect(status().is3xxRedirection());
+        mvc.perform(multipart("/posts/save").file(video).session(groupSession).with(user("author").roles("USER")).with(csrf())
                 .param("kind", "VIDEO").param("title", "视频").param("visibility", "PUBLIC")
                 .param("tagIds", videoTag.getId().toString()))
                 .andExpect(status().is3xxRedirection());
         Post taggedVideo = posts.findAll().stream().filter(post -> post.getKind() == Kind.VIDEO)
                 .findFirst().orElseThrow();
         assertThat(taggedVideo.getTags()).extracting(Tag::getName).containsExactly("攻略");
+        assertThat(jdbc.queryForObject("SELECT group_id FROM posts WHERE id = ?", Long.class, taggedVideo.getId()))
+                .isEqualTo(videoGroup.getId());
         Post videoPost = posts.findAll().stream().filter(post -> post.getKind() == Kind.VIDEO).findFirst().orElseThrow();
         String existingVideoKey = videoPost.getFileKey();
         mvc.perform(get("/posts/{id}/edit", videoPost.getId()).with(user("author").roles("USER")))

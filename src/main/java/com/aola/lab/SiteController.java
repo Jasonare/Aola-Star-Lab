@@ -112,15 +112,19 @@ public class SiteController {
     public PlatformGroup currentGroup(jakarta.servlet.http.HttpSession session) {
         Long gid = session == null ? null : (Long) session.getAttribute("currentGroupId");
         if (gid != null) {
-            return groups.findById(gid).orElse(null);
+            PlatformGroup selected = groups.findById(gid).orElse(null);
+            if (selected != null) {
+                return selected;
+            }
         }
-        // Default to first group (回忆之风)
+        // Use the first available group when the session has no valid selection.
         List<PlatformGroup> all = groups.findAll();
         if (!all.isEmpty()) {
             PlatformGroup first = all.get(0);
             if (session != null) session.setAttribute("currentGroupId", first.getId());
             return first;
         }
+        if (session != null) session.removeAttribute("currentGroupId");
         return null;
     }
 
@@ -388,7 +392,8 @@ public class SiteController {
     }
 
     @PostMapping("/posts/save")
-    public String save(Authentication auth, @RequestParam(required = false) Long id, @RequestParam Kind kind,
+    public String save(Authentication auth, Model model,
+            @RequestParam(required = false) Long id, @RequestParam Kind kind,
             @RequestParam String title, @RequestParam(required = false) String body,
             @RequestParam Visibility visibility, @RequestParam(required = false) List<Long> tagIds,
             @RequestParam(required = false, defaultValue = "false") boolean imageSelectionProvided,
@@ -413,6 +418,12 @@ public class SiteController {
             }
             post.setGroup(groups.findById(groupId).orElseThrow());
             visibility = Visibility.PUBLIC;
+        } else {
+            PlatformGroup selectedGroup = (PlatformGroup) model.getAttribute("currentGroup");
+            if (selectedGroup == null) {
+                throw new IllegalArgumentException("当前没有可用群组，无法发布内容");
+            }
+            post.setGroup(selectedGroup);
         }
         boolean hasCover = cover != null && !cover.isEmpty();
         if (hasCover && kind != Kind.VIDEO) {

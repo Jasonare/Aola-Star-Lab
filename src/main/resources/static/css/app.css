@@ -489,6 +489,10 @@ h1 { font-family: var(--display-font); letter-spacing: .025em; font-weight: 700;
 .group-switch-name { max-width: 8rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .group-switch-icon { width: 1.5rem; height: 1.5rem; object-fit: cover; border-radius: 50%; color: var(--cyan-dark); }
 .group-admin-avatar { width: 2.5rem; height: 2.5rem; flex: 0 0 auto; border: 1px solid var(--line); border-radius: 50%; object-fit: cover; }
+.group-admin-header-actions { display: flex; align-items: center; gap: .6rem; margin-left: auto; }
+#groups-tab > .section-header { width: 100%; }
+#groups-tab > .section-header > h2 { margin-right: auto; }
+#groups-tab > .add-tag-form { width: 100%; }
 .group-avatar-field small { display: block; margin-top: .35rem; color: var(--ink-soft); font-size: .8rem; line-height: 1.5; }
 .group-switch-chevron, .group-switch-icon { flex: none; }
 .group-switch[open] .group-switch-chevron { transform: rotate(180deg); }

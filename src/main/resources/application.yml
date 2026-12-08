@@ -27,7 +27,7 @@ spring:
       max-file-size: 5GB
       max-request-size: 5GB
 server:
-  port: 8083
+  port: 8082
   error:
     include-message: never
 app:
