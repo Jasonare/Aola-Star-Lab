@@ -5,7 +5,7 @@
 <header th:replace="~{layout :: nav}"></header>
 <link rel="stylesheet" th:href="@{/chronicle/style.css}">
 <div class="chronicle-page" th:with="canEdit=${currentUser.admin}"
-     th:attr="data-asset-base=@{/chronicle/},data-api-url=@{/chronicle/api}">
+     th:attr="data-asset-base=@{/chronicle/},data-api-url=@{/chronicle/api},data-year-url=@{/chronicle/year}">
     <div class="scenery" aria-hidden="true">
         <div class="backdrop"></div>
         <div class="backdrop"></div>
@@ -72,7 +72,8 @@
                 <label>版本标题<input name="title" required maxlength="40"></label>
                 <label>代表亚比<input name="yabi" maxlength="65"></label>
                 <label>背景图片地址<input name="background" placeholder="https://… 或 assets/…"></label>
-                <label class="wide">简介<textarea name="description" rows="3" maxlength="240"></textarea></label>
+                <label class="wide">时间轴简介<textarea name="description" rows="3" maxlength="240"></textarea></label>
+                <label class="wide">年份详情正文（留空时显示简介）<textarea name="detail" rows="6" maxlength="10000"></textarea></label>
             </div>
             <div class="row-actions">
                 <button type="button" data-action="up">上移</button>

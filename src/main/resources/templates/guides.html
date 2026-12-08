@@ -21,21 +21,24 @@
                     <div class="guide-sidebar-header">
                         <h2>攻略目录</h2>
                         <div th:if="${isAdmin}" class="guide-sidebar-add">
-                            <button type="button" id="guide-add-root" class="guide-sidebar-add-btn" title="新增目录">＋</button>
-                        </div>
-                    </div>
-                    <nav id="guide-tree" aria-label="攻略条目"></nav>
-                    <div id="guide-sidebar-admin" th:if="${isAdmin}" class="guide-sidebar-admin">
-                        <button type="button" id="guide-add-child" disabled>新增子目录</button>
-                        <div id="guide-node-actions" class="guide-node-actions" hidden>
-                            <input id="guide-name" maxlength="80" placeholder="目录标题">
-                            <div class="guide-node-actions-row">
-                                <button type="button" id="guide-up">上移</button>
-                                <button type="button" id="guide-down">下移</button>
-                                <button type="button" id="guide-remove" class="guide-btn-danger">删除</button>
+                            <button type="button" id="guide-add-root" class="guide-sidebar-add-btn" title="新增目录" aria-label="新增目录" aria-expanded="false" aria-controls="guide-directory-menu">＋</button>
+                            <div id="guide-directory-menu" class="guide-floating-menu guide-directory-menu" hidden>
+                                <button type="button" id="guide-add-directory">新增目录</button>
+                                <button type="button" id="guide-add-child" disabled>新增子目录</button>
+                                <button type="button" id="guide-save-directory" disabled>保存</button>
+                                <div id="guide-node-actions" class="guide-node-actions" hidden>
+                                    <label for="guide-name">编辑目录名称</label>
+                                    <input id="guide-name" maxlength="80" placeholder="目录标题">
+                                    <div class="guide-node-actions-row">
+                                        <button type="button" id="guide-up">上移</button>
+                                        <button type="button" id="guide-down">下移</button>
+                                        <button type="button" id="guide-remove" class="guide-btn-danger">删除</button>
+                                    </div>
+                                </div>
                             </div>
                         </div>
                     </div>
+                    <nav id="guide-tree" aria-label="攻略条目"></nav>
                 </aside>
                 <article class="guide-article" id="guide-article">
                     <header class="guide-article-header">
@@ -58,11 +61,11 @@
                             <button type="button" class="guide-format-button" data-format="ordered" title="插入编号列表">编号列表</button>
                             <button type="button" class="guide-format-button" data-format="link" title="插入链接">链接</button>
                             <button type="button" class="guide-format-button" data-format="code" title="插入代码块">代码</button>
-                            <span class="guide-tb-spacer"></span>
-                            <button type="button" id="guide-tb-image">插入图片</button>
-                            <button type="button" id="guide-preview-toggle" aria-pressed="false">预览</button>
-                            <button type="button" id="guide-save" class="guide-tb-save" disabled>发布</button>
-                            <button type="button" id="guide-edit-cancel">取消</button>
+                            <div class="guide-toolbar-actions">
+                                <button type="button" id="guide-tb-image">插入图片</button>
+                                <button type="button" id="guide-preview-toggle" aria-pressed="false">预览</button>
+                                <button type="button" id="guide-save" class="guide-tb-save" disabled>发布</button>
+                            </div>
                         </div>
                     </header>
                     <div id="guide-content" class="guide-content">正在加载攻略…</div>

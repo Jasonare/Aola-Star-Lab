@@ -145,7 +145,7 @@ function select(index, center = true) {
   [...entries.children].forEach((entry, entryIndex) => {
     const active = entryIndex === selected;
     entry.classList.toggle("active", active);
-    entry.querySelector(".card").setAttribute("aria-pressed", active);
+    entry.querySelector(".pin").setAttribute("aria-pressed", active);
   });
   slider.setAttribute("aria-valuenow", selected + 1);
   slider.setAttribute("aria-valuetext", node.year + " " + node.title);
@@ -166,10 +166,12 @@ function render(index) {
     pin.className = "pin";
     pin.setAttribute("aria-label", node.year + " " + node.title);
     pin.addEventListener("click", () => select(index));
-    const card = document.createElement("button");
+    const card = document.createElement("a");
     card.className = "card";
-    card.title = [node.year + " " + node.title, node.yabi, node.description].filter(Boolean).join("\n");
-    card.addEventListener("click", () => select(index));
+    const yearUrl = new URL(page.dataset.yearUrl, location.href);
+    yearUrl.searchParams.set("year", node.year);
+    card.href = yearUrl.href;
+    card.setAttribute("aria-label", `查看${node.year}年份详情：${node.title}`);
     for (const [className, value] of [["year", node.year], ["title", node.title], ["yabi", node.yabi], ["desc", node.description]]) {
       const text = document.createElement(className === "title" ? "strong" : "span");
       text.className = className;

@@ -32,8 +32,10 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.view;
 
@@ -138,7 +140,7 @@ class ApplicationTest {
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("/lab/guides/images/")));
         mvc.perform(get("/guides").with(adminSession)).andExpect(status().isOk())
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("id=\"guide-sidebar-admin\"")));
-        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put("/guides/api")
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put("/guides/api/directory")
                 .with(reader).with(csrf()).contentType("application/json").content("{\"version\":0,\"nodes\":[]}"))
                 .andExpect(status().isForbidden());
 
@@ -153,56 +155,57 @@ class ApplicationTest {
         try {
             String root = java.util.UUID.randomUUID().toString();
             String child = java.util.UUID.randomUUID().toString();
-            String nodes = """
-                    [{"id":"%s","parentId":null,"title":"游戏入门","blocks":[]},
-                     {"id":"%s","parentId":"%s","title":"攻略示例","blocks":[
-                      {"type":"paragraph","text":"第一段"},
-                      {"type":"image","imageId":"%s","width":45},
-                      {"type":"note","text":"第二段"}]}]
-                    """.formatted(root, child, root, imageId);
-            String snapshot = "{\"version\":0,\"nodes\":" + nodes + "}";
-            mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put("/guides/api")
-                    .with(adminSession).contentType("application/json").content(snapshot))
-                    .andExpect(status().isForbidden());
-            mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put("/guides/api")
-                    .with(adminSession).with(csrf()).contentType("application/json").content(snapshot))
-                    .andExpect(status().isOk());
+            var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+            var directory = mapper.createObjectNode().put("version", 0);
+            var nodes = directory.putArray("nodes");
+            nodes.addObject().put("id", root).putNull("parentId").put("title", "游戏入门");
+            var article = nodes.addObject().put("id", child).put("parentId", root).put("title", "攻略示例");
+            String directoryPath = "/guides/api/directory";
+            String contentPath = "/guides/api/content/{id}";
+            mvc.perform(put(directoryPath).with(adminSession).contentType("application/json")
+                    .content(directory.toString())).andExpect(status().isForbidden());
+            mvc.perform(put(contentPath, child).with(adminSession).with(csrf()).contentType("application/json")
+                    .content("{\"version\":0,\"blocks\":[]}")).andExpect(status().isNotFound());
+            mvc.perform(put(directoryPath).with(adminSession).with(csrf()).contentType("application/json")
+                    .content(directory.toString())).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.version").value(1));
+            mvc.perform(put(directoryPath).with(adminSession).with(csrf()).contentType("application/json")
+                    .content(directory.toString())).andExpect(status().isConflict());
+
+            var body = mapper.createObjectNode().put("version", 1);
+            var blocks = body.putArray("blocks");
+            blocks.addObject().put("type", "paragraph").put("text", "第一段");
+            blocks.addObject().put("type", "image").put("imageId", imageId).put("width", 45);
+            String markdown = "## 游戏入门\n\n> **提示**\n\n![攻略截图](guides/images/" + imageId + ")\n";
+            var markdownBlock = blocks.addObject().put("type", "markdown").put("text", 42);
+            mvc.perform(put(contentPath, child).with(reader).with(csrf()).contentType("application/json")
+                    .content(body.toString())).andExpect(status().isForbidden());
+            mvc.perform(put(contentPath, child).with(adminSession).with(csrf()).contentType("application/json")
+                    .content(body.toString())).andExpect(status().isBadRequest());
+            markdownBlock.put("text", markdown);
+            mvc.perform(put(contentPath, child).with(adminSession).with(csrf()).contentType("application/json")
+                    .content(body.toString())).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.version").value(2))
+                    .andExpect(jsonPath("$.nodes[1].title").value("攻略示例"));
+            mvc.perform(put(contentPath, child).with(adminSession).with(csrf()).contentType("application/json")
+                    .content(body.toString())).andExpect(status().isConflict());
+
+            directory.put("version", 2);
+            var invalid = directory.deepCopy();
+            ((com.fasterxml.jackson.databind.node.ArrayNode) invalid.get("nodes")).addObject()
+                    .put("id", java.util.UUID.randomUUID().toString()).put("parentId", child).put("title", "三级");
+            mvc.perform(put(directoryPath).with(adminSession).with(csrf()).contentType("application/json")
+                    .content(invalid.toString())).andExpect(status().isBadRequest());
+            article.put("title", "已改名");
+            mvc.perform(put(directoryPath).with(adminSession).with(csrf()).contentType("application/json")
+                    .content(directory.toString())).andExpect(status().isOk());
+            directory.put("version", 3);
+            ((com.fasterxml.jackson.databind.node.ObjectNode) nodes.get(0)).putArray("blocks");
+            article.set("blocks", blocks);
             mvc.perform(get("/guides/api").with(reader)).andExpect(status().isOk())
-                    .andExpect(content().json("{\"version\":1,\"nodes\":" + nodes + "}",
-                            org.springframework.test.json.JsonCompareMode.STRICT));
+                    .andExpect(content().json(directory.toString(), org.springframework.test.json.JsonCompareMode.STRICT));
             mvc.perform(get("/guides/images/{id}", imageId).with(reader)).andExpect(status().isOk())
                     .andExpect(content().contentType("image/png")).andExpect(content().bytes(png.getBytes()));
-            mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put("/guides/api")
-                    .with(adminSession).with(csrf()).contentType("application/json").content(snapshot))
-                    .andExpect(status().isConflict());
-            String third = ", {\"id\":\"%s\",\"parentId\":\"%s\",\"title\":\"三级\",\"blocks\":[]}]"
-                    .formatted(java.util.UUID.randomUUID(), child);
-            String invalid = "{\"version\":1,\"nodes\":" + nodes.stripTrailing().replaceFirst("\\]$", "") + third + "}";
-            mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put("/guides/api")
-                    .with(adminSession).with(csrf()).contentType("application/json").content(invalid))
-                    .andExpect(status().isBadRequest());
-
-            var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
-            var markdownSnapshot = (com.fasterxml.jackson.databind.node.ObjectNode) mapper.readTree(snapshot);
-            markdownSnapshot.put("version", 1);
-            var article = (com.fasterxml.jackson.databind.node.ObjectNode) markdownSnapshot.path("nodes").get(1);
-            String markdown = "## 游戏入门\n\n> **提示**\n\n![攻略截图](guides/images/" + imageId + ")\n";
-            var markdownBlock = article.putArray("blocks").addObject().put("type", "markdown");
-            markdownBlock.put("text", 42);
-            mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put("/guides/api")
-                    .with(adminSession).with(csrf()).contentType("application/json")
-                    .content(mapper.writeValueAsString(markdownSnapshot)))
-                    .andExpect(status().isBadRequest());
-
-            markdownBlock.put("text", markdown);
-            mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put("/guides/api")
-                    .with(adminSession).with(csrf()).contentType("application/json")
-                    .content(mapper.writeValueAsString(markdownSnapshot)))
-                    .andExpect(status().isOk());
-            markdownSnapshot.put("version", 2);
-            mvc.perform(get("/guides/api").with(reader)).andExpect(status().isOk())
-                    .andExpect(content().json(mapper.writeValueAsString(markdownSnapshot),
-                            org.springframework.test.json.JsonCompareMode.STRICT));
         } finally {
             files.delete(fileKey);
         }

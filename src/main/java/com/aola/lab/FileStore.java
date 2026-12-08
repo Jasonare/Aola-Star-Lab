@@ -106,7 +106,7 @@ public class FileStore {
     public Stored save(MultipartFile file, String category) throws IOException {
         long maxSize = switch (category) {
             case "video" -> 250L * 1024 * 1024;
-            case "cover" -> 2L * 1024 * 1024;
+            case "cover", "group-avatar" -> 2L * 1024 * 1024;
             case "resource" -> 5L * 1024 * 1024 * 1024;
             default -> 100L * 1024 * 1024;
         };
@@ -123,7 +123,9 @@ public class FileStore {
             head = in.readNBytes(16);
         }
         String detectedImageType = detectImageType(head);
-        if ((category.equals("image") || category.equals("cover")) && detectedImageType != null) {
+        boolean groupAvatar = category.equals("group-avatar");
+        boolean imageUpload = category.equals("image") || category.equals("cover") || groupAvatar;
+        if (imageUpload && detectedImageType != null) {
             ext = switch (detectedImageType) {
                 case "image/png" -> "png";
                 case "image/jpeg" -> "jpg";
@@ -131,7 +133,6 @@ public class FileStore {
                 default -> ext;
             };
         }
-        boolean imageUpload = category.equals("image") || category.equals("cover");
         boolean validMp4 = !imageUpload && ext.equals("mp4") && hasValidMp4Structure(file);
         // 图片类型依据内容签名识别，避免文件扩展名和真实格式不同导致误拒。
         String type = imageUpload ? detectedImageType : switch (ext) {
@@ -155,7 +156,7 @@ public class FileStore {
         String id = UUID.randomUUID().toString();
         boolean localVideo = category.equals("video");
         boolean useCos = !localVideo && cosClient != null
-                && (category.equals("image") || category.equals("resource"));
+                && (category.equals("image") || category.equals("resource") || groupAvatar);
         if (category.equals("image") && imageCosRequired && !useCos) {
             throw new IllegalStateException("文章图片必须上传到 COS，当前 COS 客户端不可用");
         }

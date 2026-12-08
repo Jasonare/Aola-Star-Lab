@@ -353,6 +353,12 @@ public class Model {
         @Column(length = 200)
         private String description;
 
+        @Column(length = 80)
+        private String avatarKey;
+
+        @Column(length = 32)
+        private String avatarType;
+
         @Column(nullable = false, updatable = false)
         private LocalDateTime createdAt = LocalDateTime.now();
     }

@@ -76,8 +76,13 @@ public class GuideController {
     @GetMapping("/guides/api")
     public Snapshot get(HttpSession session) {
         Long groupId = getGroupId(session);
+        Snapshot snapshot = readSnapshot(groupId);
+        return snapshot == null ? createSnapshot(groupId) : snapshot;
+    }
+
+    private Snapshot readSnapshot(Long groupId) {
         return jdbc.query("SELECT version, nodes_json FROM guide_snapshot WHERE group_id = ?", rs -> {
-            if (!rs.next()) return createSnapshot(groupId);
+            if (!rs.next()) return null;
             try {
                 return new Snapshot(rs.getLong(1), mapper.readTree(rs.getString(2)));
             } catch (IOException ex) {
@@ -92,30 +97,84 @@ public class GuideController {
     }
 
     @ResponseBody
-    @PutMapping("/guides/api")
-    public ResponseEntity<Snapshot> put(@RequestBody JsonNode body, HttpSession session) throws JsonProcessingException {
-        if (!body.isObject() || body.size() != 2 || !body.has("version") || !body.has("nodes")
-                || !body.get("version").isIntegralNumber() || !body.get("version").canConvertToLong()
-                || body.get("version").longValue() < 0 || body.get("version").longValue() >= MAX_VERSION
-                || !body.get("nodes").isArray() || body.get("nodes").size() > 200) {
+    @PutMapping("/guides/api/directory")
+    public Snapshot saveDirectory(@RequestBody JsonNode body, HttpSession session) throws JsonProcessingException {
+        long version = requestVersion(body, "nodes");
+        JsonNode directory = body.path("nodes");
+        if (!directory.isArray() || directory.size() > 200) {
+            throw badRequest("攻略目录格式无效");
+        }
+        Long groupId = getGroupId(session);
+        Snapshot current = readForUpdate(groupId, version);
+        Map<String, JsonNode> savedBlocks = new HashMap<>();
+        current.nodes().forEach(node -> savedBlocks.put(node.path("id").asText(), node.path("blocks")));
+
+        ArrayNode nodes = mapper.createArrayNode();
+        for (JsonNode item : directory) {
+            if (!item.isObject() || item.size() != 3 || !item.has("id") || !item.has("parentId") || !item.has("title")) {
+                throw badRequest("攻略目录只能提交 ID、父目录和标题");
+            }
+            var node = nodes.addObject();
+            node.set("id", item.get("id"));
+            node.set("parentId", item.get("parentId"));
+            node.set("title", item.get("title"));
+            node.set("blocks", savedBlocks.getOrDefault(item.path("id").asText(), mapper.createArrayNode()));
+        }
+        validateDirectory(nodes);
+        return writeSnapshot(groupId, version, nodes);
+    }
+
+    @ResponseBody
+    @PutMapping("/guides/api/content/{id}")
+    public Snapshot saveContent(@PathVariable String id, @RequestBody JsonNode body, HttpSession session)
+            throws JsonProcessingException {
+        long version = requestVersion(body, "blocks");
+        JsonNode blocks = body.path("blocks");
+        if (!isUuid(id) || !blocks.isArray() || blocks.size() > 200) {
+            throw badRequest("攻略内容格式无效");
+        }
+        Long groupId = getGroupId(session);
+        Snapshot current = readForUpdate(groupId, version);
+        for (JsonNode node : current.nodes()) {
+            if (id.equals(node.path("id").asText())) {
+                validateBlocks(blocks);
+                ((com.fasterxml.jackson.databind.node.ObjectNode) node).set("blocks", blocks);
+                return writeSnapshot(groupId, version, current.nodes());
+            }
+        }
+        throw new ResponseStatusException(HttpStatus.NOT_FOUND, "攻略目录不存在，请先保存目录");
+    }
+
+    private long requestVersion(JsonNode body, String payloadField) {
+        JsonNode version = body.path("version");
+        if (!body.isObject() || body.size() != 2 || !body.has(payloadField)
+                || !version.isIntegralNumber() || !version.canConvertToLong()
+                || version.longValue() < 0 || version.longValue() >= MAX_VERSION) {
             throw badRequest("攻略数据无效");
         }
-        ArrayNode nodes = (ArrayNode) body.get("nodes");
-        validateNodes(nodes);
-        long version = body.get("version").longValue();
-        Long groupId = getGroupId(session);
-        String nodesJson = mapper.writeValueAsString(nodes);
+        return version.longValue();
+    }
+
+    private Snapshot readForUpdate(Long groupId, long version) {
+        Snapshot current = readSnapshot(groupId);
+        if (current == null || current.version() != version) {
+            throw versionConflict();
+        }
+        return current;
+    }
+
+    private Snapshot writeSnapshot(Long groupId, long version, JsonNode nodes) throws JsonProcessingException {
         int updated = jdbc.update(
                 "UPDATE guide_snapshot SET nodes_json = ?, version = version + 1 WHERE group_id = ? AND version = ?",
-                nodesJson, groupId, version);
+                mapper.writeValueAsString(nodes), groupId, version);
         if (updated == 0) {
-            if (jdbc.queryForObject("SELECT COUNT(*) FROM guide_snapshot WHERE group_id = ?", Integer.class, groupId) == 0) {
-                jdbc.update("INSERT INTO guide_snapshot (version, nodes_json, group_id) VALUES (0, '[]', ?)", groupId);
-                throw new ResponseStatusException(HttpStatus.CONFLICT, "攻略内容尚未初始化，请刷新后重试");
-            }
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "攻略内容已被其他管理员更新，请刷新后重试");
+            throw versionConflict();
         }
-        return ResponseEntity.ok(new Snapshot(version + 1, nodes));
+        return new Snapshot(version + 1, nodes);
+    }
+
+    private static ResponseStatusException versionConflict() {
+        return new ResponseStatusException(HttpStatus.CONFLICT, "攻略版本已变更，请刷新后重试");
     }
 
     private Long getGroupId(HttpSession session) {
@@ -131,19 +190,20 @@ public class GuideController {
         return null;
     }
 
-    private void validateNodes(ArrayNode nodes) {
+    private void validateDirectory(ArrayNode nodes) {
         Map<String, JsonNode> byId = new HashMap<>();
-        Set<String> imageIds = new HashSet<>();
         for (JsonNode node : nodes) {
             if (!node.isObject() || node.size() != NODE_FIELDS.size()) throw badRequest("攻略目录格式无效");
             for (String field : NODE_FIELDS) if (!node.has(field)) throw badRequest("攻略目录格式无效");
             if (!node.get("id").isTextual() || !isUuid(node.get("id").textValue())
                     || !(node.get("parentId").isNull() || node.get("parentId").isTextual())
                     || !node.get("title").isTextual() || node.get("title").textValue().isBlank()
-                    || node.get("title").textValue().length() > 100 || !node.get("blocks").isArray()
-                    || node.get("blocks").size() > 200) throw badRequest("攻略目录格式无效");
-            if (byId.putIfAbsent(node.get("id").textValue(), node) != null) throw badRequest("攻略目录包含重复 ID");
-            for (JsonNode block : node.get("blocks")) validateBlock(block, imageIds);
+                    || node.get("title").textValue().length() > 100) {
+                throw badRequest("攻略目录格式无效");
+            }
+            if (byId.putIfAbsent(node.get("id").textValue(), node) != null) {
+                throw badRequest("攻略目录包含重复 ID");
+            }
         }
         for (JsonNode node : nodes) {
             JsonNode parentId = node.get("parentId");
@@ -153,9 +213,20 @@ public class GuideController {
                 if (!parent.get("parentId").isNull()) throw badRequest("攻略最多支持两级目录");
             }
         }
+    }
+
+    private void validateBlocks(JsonNode blocks) {
+        if (!blocks.isArray() || blocks.size() > 200) {
+            throw badRequest("攻略内容格式无效");
+        }
+        Set<String> imageIds = new HashSet<>();
+        for (JsonNode block : blocks) {
+            validateBlock(block, imageIds);
+        }
         for (String imageId : imageIds) {
-            if (jdbc.queryForObject("SELECT COUNT(*) FROM guide_images WHERE id = ?", Integer.class, imageId) == 0)
+            if (jdbc.queryForObject("SELECT COUNT(*) FROM guide_images WHERE id = ?", Integer.class, imageId) == 0) {
                 throw badRequest("攻略引用了未登记的图片");
+            }
         }
     }
 

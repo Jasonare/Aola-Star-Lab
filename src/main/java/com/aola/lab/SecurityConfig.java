@@ -78,7 +78,8 @@ public class SecurityConfig {
                 .requestMatchers("/css/**", "/images/**", "/login", "/register", "/error").permitAll()
                 .requestMatchers("/recommended", "/recommended/api/**").authenticated()
                 .requestMatchers("/admin/**").hasRole("ADMIN")
-                .requestMatchers(HttpMethod.PUT, "/chronicle/api", "/guides/api").hasRole("ADMIN")
+                .requestMatchers(HttpMethod.PUT, "/chronicle/api", "/guides/api", "/guides/api/directory",
+                        "/guides/api/content/*").hasRole("ADMIN")
                 .requestMatchers(HttpMethod.POST, "/guides/api/images").hasRole("ADMIN")
                 .anyRequest().authenticated())
                 .exceptionHandling(exceptions -> exceptions.authenticationEntryPoint((request, response, exception) -> {

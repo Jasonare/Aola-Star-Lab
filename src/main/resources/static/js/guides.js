@@ -19,11 +19,19 @@
     const saveButton = byId('guide-save');
     const formatButtons = [...document.querySelectorAll('[data-format]')];
     const name = byId('guide-name');
+    const directoryMenu = byId('guide-directory-menu');
+    const directoryMenuToggle = byId('guide-add-root');
     const maxLength = 200000;
     let version = 0, published = [], nodes = [], selectedId;
-    let editing = false, dirty = false, busy = false, previewing = false;
+    let editing = false, busy = false, previewing = false;
 
     const selected = () => nodes.find(node => node.id === selectedId);
+    const directory = list => list.map(({id, parentId, title}) => ({id, parentId, title}));
+    const blocksFor = id => published.find(node => node.id === id)?.blocks;
+    const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    const directoryDirty = () => !equal(directory(nodes), directory(published));
+    const contentDirty = node => !!node && !equal(node.blocks, blocksFor(node.id) ?? []);
+    const hasDraft = () => directoryDirty() || nodes.some(contentDirty);
     const el = (tag, text, className) => {
         const element = document.createElement(tag);
         if (text != null) element.textContent = text;
@@ -289,18 +297,20 @@
         if (!isAdmin) return;
         const node = selected();
         byId('guide-toolbar').hidden = !editing;
-        byId('guide-sidebar-admin').hidden = !editing;
         byId('guide-node-actions').hidden = !node;
-        byId('guide-add-root').disabled = busy;
+        byId('guide-add-directory').disabled = busy;
+        directoryMenuToggle.disabled = busy;
+        directoryMenuToggle.setAttribute('aria-expanded', String(!directoryMenu.hidden));
         byId('guide-add-child').disabled = busy || !node || !!node.parentId;
         editToggle.hidden = !node && !editing;
         editToggle.disabled = busy;
         editToggle.querySelector('span').textContent = editing ? '退出编辑' : '编辑';
-        byId('guide-edit-cancel').disabled = busy;
         for (const button of formatButtons) button.disabled = busy || !node || previewing;
         byId('guide-tb-image').disabled = busy || !node || previewing;
         previewToggle.disabled = busy || !node;
-        saveButton.disabled = busy || !dirty;
+        saveButton.disabled = busy || !contentDirty(node) || !blocksFor(node?.id);
+        byId('guide-save-directory').disabled = busy || !directoryDirty();
+        saveButton.title = node && !blocksFor(node.id) ? '请先保存目录，再保存正文' : '';
         source.readOnly = busy;
         for (const id of ['guide-name', 'guide-up', 'guide-down', 'guide-remove']) byId(id).disabled = busy;
         editor.hidden = !editing;
@@ -328,9 +338,8 @@
         if (selected()) source.focus();
     }
     function cancelEditing() {
-        if (busy || (dirty && !window.confirm('确定放弃本次未发布的修改吗？'))) return;
+        if (busy || (hasDraft() && !window.confirm('确定放弃尚未保存的修改吗？'))) return;
         editing = false;
-        dirty = false;
         nodes = structuredClone(published);
         if (!selected()) selectedId = nodes[0]?.id;
         message('');
@@ -389,30 +398,45 @@
         const node = selected();
         if (!node) return;
         node.blocks = source.value.trim() ? [{type: 'markdown', text: source.value}] : [];
-        dirty = true;
         syncControls();
     }
-    async function save() {
-        if (busy || !editing || !dirty) return;
+    async function saveDirectory() {
+        if (busy || !editing || !directoryDirty()) return;
         const invalid = nodes.find(node => !node.title.trim());
         if (invalid) { select(invalid.id); name.focus(); message('目录标题不能为空。', true); return; }
-        if (nodes.some(node => node.blocks.some(block => block.type === 'markdown' && block.text.length > maxLength))) {
+        busy = true;
+        syncControls();
+        try {
+            const snapshot = await request(`${api}/directory`, {
+                method: 'PUT', headers: {...headers, 'Content-Type': 'application/json'},
+                body: JSON.stringify({version, nodes: directory(nodes)})
+            });
+            version = snapshot.version;
+            published = snapshot.nodes;
+            if (!selected()) selectedId = nodes[0]?.id;
+            refresh();
+            message('攻略目录已保存。正文内容保持不变。');
+        } catch (error) { message(error.message, true); }
+        finally { busy = false; syncControls(); }
+    }
+    async function saveContent() {
+        const node = selected();
+        if (busy || !editing || !contentDirty(node) || !blocksFor(node?.id)) return;
+        if (node.blocks.some(block => block.type === 'markdown' && block.text.length > maxLength)) {
             message('单篇攻略的 Markdown 内容不能超过 200000 字符。', true);
             return;
         }
         busy = true;
         syncControls();
         try {
-            const snapshot = await request(api, {
+            const snapshot = await request(`${api}/content/${encodeURIComponent(node.id)}`, {
                 method: 'PUT', headers: {...headers, 'Content-Type': 'application/json'},
-                body: JSON.stringify({version, nodes})
+                body: JSON.stringify({version, blocks: node.blocks})
             });
             version = snapshot.version;
             published = snapshot.nodes;
-            nodes = structuredClone(published);
-            dirty = editing = false;
             refresh();
-            message('攻略已保存并发布。');
+            message('当前攻略正文已保存。');
         } catch (error) { message(error.message, true); }
         finally { busy = false; syncControls(); }
     }
@@ -422,7 +446,6 @@
             digit => (+digit ^ globalThis.crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> +digit / 4).toString(16));
         nodes.push({id, parentId, title: parentId ? '新子目录' : '新攻略目录', blocks: []});
         selectedId = id;
-        dirty = true;
         startEditing();
         name.select();
     }
@@ -434,14 +457,31 @@
         if (!other) return;
         const from = nodes.indexOf(node), to = nodes.indexOf(other);
         [nodes[from], nodes[to]] = [nodes[to], nodes[from]];
-        dirty = true;
         renderTree();
         syncControls();
     }
     if (isAdmin) {
         editToggle.addEventListener('click', () => editing ? cancelEditing() : startEditing());
         byId('guide-edit-cancel').addEventListener('click', cancelEditing);
-        byId('guide-add-root').addEventListener('click', () => addNode(null));
+        byId('guide-add-root').addEventListener('click', () => {
+            directoryMenu.hidden = !directoryMenu.hidden;
+            syncControls();
+        });
+        byId('guide-add-directory').addEventListener('click', () => addNode(null));
+        document.addEventListener('click', event => {
+            if (!directoryMenu.hidden && !directoryMenu.contains(event.target)
+                && !directoryMenuToggle.contains(event.target)) {
+                directoryMenu.hidden = true;
+                syncControls();
+            }
+        });
+        document.addEventListener('keydown', event => {
+            if (event.key === 'Escape' && !directoryMenu.hidden) {
+                directoryMenu.hidden = true;
+                syncControls();
+                directoryMenuToggle.focus();
+            }
+        });
         byId('guide-add-child').addEventListener('click', () => {
             const node = selected();
             if (node && !node.parentId) addNode(node.id);
@@ -453,12 +493,10 @@
             if (busy || !node || !window.confirm(`确定删除「${node.title}」${node.parentId ? '' : '及其子目录（如有）'}？发布后生效。`)) return;
             nodes = nodes.filter(other => other.id !== node.id && other.parentId !== node.id);
             selectedId = nodes[0]?.id;
-            dirty = true;
             refresh();
         });
         name.addEventListener('input', () => {
             selected().title = name.value;
-            dirty = true;
             renderTree();
             renderContent();
             syncControls();
@@ -466,7 +504,8 @@
         source.addEventListener('input', recordSource);
         formatButtons.forEach(button => button.addEventListener('click', () => applyFormat(button.dataset.format)));
         previewToggle.addEventListener('click', () => { setPreview(!previewing); syncControls(); });
-        saveButton.addEventListener('click', save);
+        saveButton.addEventListener('click', saveContent);
+        byId('guide-save-directory').addEventListener('click', saveDirectory);
         byId('guide-tb-image').addEventListener('click', () => upload.click());
         upload.addEventListener('change', async () => {
             const file = upload.files[0];
@@ -492,11 +531,11 @@
         document.addEventListener('keydown', event => {
             if (editing && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
                 event.preventDefault();
-                save();
+                contentDirty(selected()) ? saveContent() : saveDirectory();
             }
         });
         window.addEventListener('beforeunload', event => {
-            if (dirty) { event.preventDefault(); event.returnValue = ''; }
+            if (hasDraft()) { event.preventDefault(); event.returnValue = ''; }
         });
         busy = true;
         syncControls();

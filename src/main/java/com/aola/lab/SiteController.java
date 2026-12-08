@@ -269,6 +269,11 @@ public class SiteController {
         return "chronicle";
     }
 
+    @GetMapping("/chronicle/year")
+    public String chronicleYear(@RequestParam String year, Model model, ChronicleController chronicle) {
+        return "chronicle-year";
+    }
+
     @GetMapping("/works")
     public String works(Authentication auth, @RequestParam(defaultValue = "BLOG") Kind kind, Model model) {
         User user = current(auth);
@@ -867,7 +872,8 @@ public class SiteController {
     @PostMapping("/admin/groups/{id}/edit")
     public String editGroup(@PathVariable Long id, @RequestParam String name,
             @RequestParam(required = false) String description,
-            org.springframework.web.servlet.mvc.support.RedirectAttributes redirect) {
+            @RequestParam(required = false) MultipartFile avatar,
+            org.springframework.web.servlet.mvc.support.RedirectAttributes redirect) throws IOException {
         PlatformGroup group = groups.findById(id).orElse(null);
         if (group == null) {
             redirect.addFlashAttribute("groupEditError", "该群组已不存在，请刷新后重试。");

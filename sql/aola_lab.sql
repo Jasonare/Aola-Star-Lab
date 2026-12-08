@@ -137,6 +137,8 @@ CREATE TABLE `platform_groups` (
     `id` BIGINT NOT NULL AUTO_INCREMENT,
     `name` VARCHAR(50) NOT NULL,
     `description` VARCHAR(200),
+    `avatar_key` VARCHAR(80),
+    `avatar_type` VARCHAR(32),
     `created_at` DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
     PRIMARY KEY (`id`),
     CONSTRAINT `UK_platform_groups_name` UNIQUE (`name`)

@@ -52,7 +52,13 @@ public class ChronicleController {
         }
         ArrayNode nodes = (ArrayNode) body.get("nodes");
         for (JsonNode node : nodes) {
-            if (!node.isObject() || node.size() != FIELDS.size()) throw badRequest();
+            if (!node.isObject() || node.size() != FIELDS.size() + (node.has("detail") ? 1 : 0)) {
+                throw badRequest();
+            }
+            JsonNode detail = node.get("detail");
+            if (detail != null && (!detail.isTextual() || detail.textValue().length() > 10000)) {
+                throw badRequest();
+            }
             for (String field : FIELDS) {
                 if (!node.has(field) || !node.get(field).isTextual()) throw badRequest();
             }
