@@ -4,7 +4,7 @@
     <body>
         <nav th:replace="~{layout :: nav}"></nav>
         <main>
-            <div class="page-heading"><div><p class="eyebrow">创作台</p><h1 th:text="${post.kind.name() == 'BLOG' ? '发布文章' : '发布视频'}"></h1><p class="muted" th:text="${post.kind.name() == 'BLOG' ? '上传最多9张图片，发布前可预览。' : '上传一个 MP4 视频，提交后进入审核；未选封面时系统会尝试提取首帧。建议使用 H.264 视频和 AAC 音频编码；其他编码可能无法在浏览器播放。'}"></p></div></div>
+            <div class="page-heading"><div><p class="eyebrow">创作台</p><h1 th:text="${post.kind.name() == 'BLOG' ? '发布文章' : '发布视频'}"></h1><p class="muted" th:text="${post.kind.name() == 'BLOG' ? '上传最多9张图片，发布前可预览。' : '上传一个 MP4 视频，服务器会先压缩到不超过 480P；250MB 限制按压缩后的文件计算。未选封面时系统会尝试提取首帧。'}"></p></div></div>
             <section class="editor-panel">
                 <form th:action="@{/posts/save(_csrf=${_csrf.token})}" method="post" enctype="multipart/form-data">
                     <input type="hidden" name="id" th:value="${post.id}">                    <input type="hidden" name="kind" th:value="${post.kind}">
@@ -177,7 +177,9 @@
                     mediaInput.disabled = true;
                     submitButton.disabled = true;
                     submitButton.textContent = '正在上传…';
-                    progressLabel.textContent = '正在上传视频';
+                    progressBar.value = 0;
+                    progressValue.textContent = '0%';
+                    progressLabel.textContent = '正在上传原始视频';
 
                     const request = new XMLHttpRequest();
                     request.open('POST', editorForm.action);
@@ -186,6 +188,12 @@
                         const percent = Math.min(100, Math.round(progressEvent.loaded * 100 / progressEvent.total));
                         progressBar.value = percent;
                         progressValue.textContent = percent + '%';
+                    });
+                    request.upload.addEventListener('load', () => {
+                        progressBar.removeAttribute('value');
+                        progressValue.textContent = '';
+                        progressLabel.textContent = '原片已上传，服务器正在压缩至 480P，请勿关闭页面';
+                        submitButton.textContent = '正在压缩…';
                     });
                     request.addEventListener('load', () => {
                         if (request.status >= 200 && request.status < 400) {

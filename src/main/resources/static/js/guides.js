@@ -210,6 +210,7 @@
                     img.src = url;
                     img.alt = unescape(label);
                     img.loading = 'lazy';
+                    img.decoding = 'async';
                     if (caption) img.title = unescape(caption);
                     if (width) img.style.width = `${Math.max(15, Math.min(100, +width))}%`;
                     parent.append(img);
@@ -370,6 +371,7 @@
                 img.src = images + encodeURIComponent(block.imageId);
                 img.alt = block.alt || '';
                 img.loading = 'lazy';
+                img.decoding = 'async';
                 img.style.width = `${Math.max(15, Math.min(100, Number(block.width) || 100))}%`;
                 figure.append(img);
                 if (block.caption) figure.append(el('figcaption', block.caption));

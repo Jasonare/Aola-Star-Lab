@@ -85,6 +85,24 @@ class FileStoreCosStreamingTest {
     }
 
     @Test
+    void guideImagesAndAvatarsUseCosWithPrivateCacheMetadata() throws Exception {
+        COSClient client = mock(COSClient.class);
+        FileStore store = new FileStore(tempDir.resolve("uploads").toString(),
+                tempDir.resolve("videos").toString(), true, "test-bucket", "ap-shanghai", "", "", false, client);
+        var image = new org.springframework.mock.web.MockMultipartFile("file", "image.png", "image/png",
+                new byte[]{(byte) 137, 80, 78, 71, 13, 10, 26, 10, 1});
+        for (String category : new String[]{"guide-image", "group-avatar"}) {
+            assertThat(store.save(image, category).key()).startsWith("cos/").endsWith(".png");
+        }
+        var uploads = ArgumentCaptor.forClass(com.qcloud.cos.model.PutObjectRequest.class);
+        verify(client, org.mockito.Mockito.times(2)).putObject(uploads.capture());
+        for (var upload : uploads.getAllValues()) {
+            assertThat(upload.getMetadata().getCacheControl()).isEqualTo("private, max-age=300");
+            assertThat(upload.getMetadata().getContentType()).isEqualTo("image/png");
+        }
+    }
+
+    @Test
     void cosRangeUsesRangedGetAndClosesAfterCompleteRead() throws Exception {
         COSClient client = mock(COSClient.class);
         ObjectMetadata metadata = new ObjectMetadata();

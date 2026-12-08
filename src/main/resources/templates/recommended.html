@@ -23,7 +23,7 @@
                         </div>
                         <a class="feed-card-main" th:href="@{/posts/{id}(id=${p.id})}">
                             <h2 th:text="${p.title}"></h2><p class="feed-summary" th:text="${feedSummaries[p.id]}"></p>
-                            <img class="feed-image" th:if="${!#lists.isEmpty(p.imageKeys)}" th:src="@{/posts/{id}/images/0(id=${p.id})}" alt="帖子首张图片" loading="lazy" decoding="async">
+                            <img class="feed-image" th:if="${!#lists.isEmpty(p.imageKeys)}" th:src="@{${feedImageUrls[p.id]}}" alt="帖子首张图片" loading="lazy" decoding="async">
                         </a>
                         <div class="feed-card-footer">
                             <span class="feed-activity" th:text="${#temporals.format(feedActivity[p.id], 'yyyy-MM-dd HH:mm')}"></span>

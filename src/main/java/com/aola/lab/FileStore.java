@@ -45,6 +45,9 @@ public class FileStore {
 
     private static final org.slf4j.Logger LOGGER = org.slf4j.LoggerFactory.getLogger(FileStore.class);
     private final java.util.concurrent.Semaphore coverSlots = new java.util.concurrent.Semaphore(2);
+    private static final long MAX_COMPRESSED_VIDEO_SIZE = 250L * 1024 * 1024;
+    private static final long MAX_ORIGINAL_VIDEO_SIZE = 5L * 1024 * 1024 * 1024;
+    private final java.util.concurrent.Semaphore transcodeSlots = new java.util.concurrent.Semaphore(2);
 
     @Value("${app.ffmpeg-path:ffmpeg}")
     private String ffmpegPath = "ffmpeg";
@@ -105,13 +108,14 @@ public class FileStore {
 
     public Stored save(MultipartFile file, String category) throws IOException {
         long maxSize = switch (category) {
-            case "video" -> 250L * 1024 * 1024;
-            case "cover", "group-avatar" -> 2L * 1024 * 1024;
+            case "video" -> MAX_ORIGINAL_VIDEO_SIZE;
+            case "cover", "guide-image", "group-avatar" -> 2L * 1024 * 1024;
             case "resource" -> 5L * 1024 * 1024 * 1024;
             default -> 100L * 1024 * 1024;
         };
         if (file == null || file.isEmpty() || file.getSize() > maxSize) {
-            throw new IllegalArgumentException("文件为空或超过" + formatSize(maxSize));
+            throw new IllegalArgumentException(category.equals("video")
+                    ? "原始视频为空或超过5GB，无法处理" : "文件为空或超过" + formatSize(maxSize));
         }
         String original = Optional.ofNullable(file.getOriginalFilename()).orElse("").toLowerCase(Locale.ROOT);
         String ext = original.contains(".") ? original.substring(original.lastIndexOf('.') + 1) : "";
@@ -124,7 +128,8 @@ public class FileStore {
         }
         String detectedImageType = detectImageType(head);
         boolean groupAvatar = category.equals("group-avatar");
-        boolean imageUpload = category.equals("image") || category.equals("cover") || groupAvatar;
+        boolean guideImage = category.equals("guide-image");
+        boolean imageUpload = category.equals("image") || category.equals("cover") || guideImage || groupAvatar;
         if (imageUpload && detectedImageType != null) {
             ext = switch (detectedImageType) {
                 case "image/png" -> "png";
@@ -153,17 +158,19 @@ public class FileStore {
                 || (category.equals("video") && !type.equals("video/mp4"))) {
             throw new IllegalArgumentException("不支持的文件类型或文件内容不匹配");
         }
+        if (category.equals("video")) {
+            return saveVideo(file);
+        }
         String id = UUID.randomUUID().toString();
-        boolean localVideo = category.equals("video");
-        boolean useCos = !localVideo && cosClient != null
-                && (category.equals("image") || category.equals("resource") || groupAvatar);
+        boolean useCos = cosClient != null
+                && (category.equals("image") || category.equals("resource") || guideImage || groupAvatar);
         if (category.equals("image") && imageCosRequired && !useCos) {
             throw new IllegalStateException("文章图片必须上传到 COS，当前 COS 客户端不可用");
         }
         String objectKey = objectKey(id, ext);
-        String key = useCos ? "cos/" + objectKey : localVideo ? "video/" + objectKey : id;
+        String key = useCos ? "cos/" + objectKey : id;
         if (!useCos) {
-            Path target = localVideo ? videoRoot.resolve(objectKey) : root.resolve(key);
+            Path target = root.resolve(key);
             try (InputStream in = file.getInputStream()) {
                 Files.copy(in, target);
             }
@@ -173,12 +180,92 @@ public class FileStore {
             metadata.setContentType(type);
             if (category.equals("image")) {
                 metadata.setCacheControl("public, max-age=31536000, immutable");
+            } else if (guideImage || groupAvatar) {
+                metadata.setCacheControl("private, max-age=300");
             }
             try (InputStream in = file.getInputStream()) {
                 cosClient.putObject(new PutObjectRequest(bucket, objectKey, in, metadata));
             }
         }
         return new Stored(key, type);
+    }
+
+    private Stored saveVideo(MultipartFile file) throws IOException {
+        boolean acquired = false;
+        Path source = null;
+        Path output = null;
+        Process process = null;
+        try {
+            acquired = transcodeSlots.tryAcquire(5, java.util.concurrent.TimeUnit.SECONDS);
+            if (!acquired) {
+                throw new IllegalArgumentException("当前视频处理人数较多，请稍后重试");
+            }
+            source = Files.createTempFile(videoRoot, ".upload-", ".mp4");
+            output = Files.createTempFile(videoRoot, ".transcode-", ".mp4");
+            file.transferTo(source.toFile());
+            try {
+                process = startVideoTranscode(source, output);
+            } catch (IOException exception) {
+                LOGGER.warn("无法启动视频转码进程", exception);
+                throw new IllegalArgumentException("服务器无法启动 FFmpeg，请联系管理员", exception);
+            }
+            long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.MINUTES.toNanos(30);
+            while (!process.waitFor(500, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                checkCompressedVideoSize(output);
+                if (System.nanoTime() - deadline >= 0) {
+                    throw new IllegalArgumentException("视频压缩超时，请尝试较短的视频");
+                }
+            }
+            checkCompressedVideoSize(output);
+            if (process.exitValue() != 0 || Files.size(output) == 0) {
+                throw new IllegalArgumentException("视频压缩失败，请检查视频文件和服务器 FFmpeg 配置");
+            }
+            String finalObjectKey = UUID.randomUUID() + ".mp4";
+            Files.move(output, videoRoot.resolve(finalObjectKey));
+            return new Stored("video/" + finalObjectKey, "video/mp4");
+        } catch (InterruptedException exception) {
+            Thread.currentThread().interrupt();
+            throw new IllegalArgumentException("视频压缩已中断，请重试", exception);
+        } finally {
+            if (process != null && process.isAlive()) {
+                process.destroyForcibly().onExit().join();
+            }
+            deleteVideoTemp(source);
+            deleteVideoTemp(output);
+            if (acquired) {
+                transcodeSlots.release();
+            }
+        }
+    }
+
+    Process startVideoTranscode(Path source, Path output) throws IOException {
+        return new ProcessBuilder(ffmpegPath, "-nostdin", "-hide_banner", "-loglevel", "error", "-xerror",
+                "-protocol_whitelist", "file", "-f", "mov", "-enable_drefs", "0", "-threads", "2",
+                "-i", source.toString(), "-map", "0:V:0", "-map", "0:a:0?", "-sn", "-dn",
+                "-filter_threads", "1", "-vf",
+                "scale=w='if(gte(iw,ih),min(854,iw),min(480,iw))':h='if(gte(iw,ih),min(480,ih),min(854,ih))'"
+                        + ":force_original_aspect_ratio=decrease:force_divisible_by=2",
+                "-c:v", "libx264", "-threads:v", "2", "-preset", "veryfast", "-crf", "27", "-pix_fmt", "yuv420p",
+                "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart", "-y", output.toString())
+                .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                .redirectError(ProcessBuilder.Redirect.DISCARD)
+                .start();
+    }
+
+    private void checkCompressedVideoSize(Path output) throws IOException {
+        if (Files.size(output) > MAX_COMPRESSED_VIDEO_SIZE) {
+            throw new IllegalArgumentException("压缩后的视频超过250MB，请缩短视频后重试");
+        }
+    }
+
+    private void deleteVideoTemp(Path path) {
+        if (path != null) {
+            try {
+                Files.deleteIfExists(path);
+            } catch (IOException exception) {
+                LOGGER.warn("清理视频临时文件失败", exception);
+            }
+        }
     }
 
     private String detectImageType(byte[] head) {

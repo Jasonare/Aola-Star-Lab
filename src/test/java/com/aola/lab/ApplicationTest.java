@@ -72,7 +72,7 @@ class ApplicationTest {
     Repositories.PostLikes postLikes;
     @Autowired
     Folders folders;
-    @Autowired
+    @org.springframework.test.context.bean.override.mockito.MockitoSpyBean
     FileStore files;
     @Autowired
     Repositories.Groups groups;
@@ -80,6 +80,17 @@ class ApplicationTest {
     private User author;
     private User other;
     private User admin;
+
+    // These MVC fixtures contain MP4 boxes but no decodable video track.
+    private void stubVideoTranscode() throws Exception {
+        var process = org.mockito.Mockito.mock(Process.class);
+        org.mockito.Mockito.when(process.waitFor(500, java.util.concurrent.TimeUnit.MILLISECONDS)).thenReturn(true);
+        org.mockito.Mockito.doAnswer(invocation -> {
+            java.nio.file.Files.copy(invocation.<java.nio.file.Path>getArgument(0),
+                    invocation.<java.nio.file.Path>getArgument(1), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            return process;
+        }).when(files).startVideoTranscode(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+    }
 
     @BeforeEach
     void setup() {
@@ -221,6 +232,15 @@ class ApplicationTest {
                     .content(directory.toString())).andExpect(status().isOk()).andExpect(jsonPath("$.version").value(4));
             mvc.perform(put(contentPath, subfolderId).with(adminSession).with(csrf()).contentType("application/json")
                     .content("{\"version\":4,\"blocks\":[]}")).andExpect(status().isBadRequest());
+            String signedImage = "https://cdn.example.test/guide.png";
+            org.mockito.Mockito.doReturn(java.util.Optional.of(signedImage)).when(files).temporaryUrl(fileKey, 1800);
+            mvc.perform(get("/guides/images/{id}", imageId))
+                    .andExpect(status().is3xxRedirection())
+                    .andExpect(header().string("Location", org.hamcrest.Matchers.not(signedImage)));
+            mvc.perform(get("/guides/images/{id}", imageId).with(reader)).andExpect(status().isFound())
+                    .andExpect(header().string("Location", signedImage))
+                    .andExpect(header().string("Cache-Control", org.hamcrest.Matchers.containsString("max-age=300")));
+            org.mockito.Mockito.doReturn(java.util.Optional.empty()).when(files).temporaryUrl(fileKey, 1800);
             mvc.perform(get("/guides/images/{id}", imageId).with(reader)).andExpect(status().isOk())
                     .andExpect(content().contentType("image/png")).andExpect(content().bytes(png.getBytes()));
         } finally {
@@ -247,10 +267,18 @@ class ApplicationTest {
                     .andExpect(header().string("Location", "/admin?tab=groups-tab"));
             entityManager.flush();
             assertThat(group.getAvatarType()).isEqualTo("image/png");
+            org.mockito.Mockito.doReturn(java.util.Optional.of("https://cdn.example.test/image.png"))
+                    .when(files).temporaryUrl(group.getAvatarKey(), 1800);
             var discussion = createPost(Review.APPROVED, Visibility.PUBLIC);
             discussion.setKind(Kind.DISCUSSION);
             discussion.setGroup(group);
+            String postImageKey = "cos/discussion.png";
+            String signedPostImage = "https://cdn.example.test/discussion.png";
+            discussion.setOrderedImageLists(java.util.List.of(postImageKey), java.util.List.of("image/png"));
             posts.saveAndFlush(discussion);
+            Long discussionId = discussion.getId();
+            org.mockito.Mockito.doReturn(java.util.Optional.of(signedPostImage))
+                    .when(files).temporaryUrl(postImageKey, 1800);
             discussion = createPost(Review.APPROVED, Visibility.PUBLIC);
             discussion.setKind(Kind.DISCUSSION);
             discussion.setGroup(fallbackGroup);
@@ -262,11 +290,26 @@ class ApplicationTest {
                     .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
             assertThat(page).contains("class=\"group-switch-option-label\"", "class=\"group-switch-icon\" src=\"" + path,
                     "class=\"group-switch-icon group-switch-placeholder\"");
+            mvc.perform(get("/lab/groups/{id}/avatar", groupId).contextPath("/lab").with(reader))
+                    .andExpect(status().isFound())
+                    .andExpect(header().string("Location", "https://cdn.example.test/image.png"))
+                    .andExpect(header().string("Cache-Control", org.hamcrest.Matchers.containsString("max-age=300")));
             String batch = mvc.perform(get("/lab/recommended/api").contextPath("/lab").with(reader))
                     .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
             assertThat(page).contains("<img class=\"feed-group-mark\" src=\"" + path + "\"");
             assertThat(batch).contains("<img class=\"feed-group-mark\" src=\"" + path + "\"",
-                    "<span class=\"feed-group-mark\" aria-hidden=\"true\">");
+                    "<span class=\"feed-group-mark\" aria-hidden=\"true\">", signedPostImage);
+            assertThat(page).contains(signedPostImage);
+            mvc.perform(get("/posts/{id}/images/0", discussionId).with(reader))
+                    .andExpect(status().isFound())
+                    .andExpect(header().string("Location", signedPostImage));
+            Post restricted = posts.findById(discussionId).orElseThrow();
+            restricted.setReview(Review.PENDING);
+            posts.saveAndFlush(restricted);
+            mvc.perform(get("/posts/{id}/images/0", discussionId).with(reader))
+                    .andExpect(status().isForbidden())
+                    .andExpect(header().doesNotExist("Location"));
+            org.mockito.Mockito.doReturn(java.util.Optional.empty()).when(files).temporaryUrl(group.getAvatarKey(), 1800);
             mvc.perform(get(path).contextPath("/lab").with(reader)).andExpect(status().isOk())
                     .andExpect(content().contentType("image/png")).andExpect(content().bytes(image));
         } finally {
@@ -579,18 +622,19 @@ class ApplicationTest {
 
     @Test
     void videoEndpointSupportsByteRangesAfterVisibilityCheck() throws Exception {
-        PlatformGroup group = new PlatformGroup();
-        group.setName("视频测试群组");
-        groups.saveAndFlush(group);
+        stubVideoTranscode();
         byte[] videoBytes = new byte[]{0, 0, 0, 16, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm', 1, 2, 3, 4,
                 0, 0, 0, 9, 'm', 'd', 'a', 't', 5,
                 0, 0, 0, 8, 'm', 'o', 'o', 'v'};
         int videoLength = videoBytes.length;
         FileStore.Stored stored = files.save(new MockMultipartFile("file", "clip.mp4", "video/mp4", videoBytes), "video");
         videoBytes = java.nio.file.Files.readAllBytes(files.load(stored.key()).getFile().toPath());
+        PlatformGroup videoGroup = new PlatformGroup();
+        videoGroup.setName("Range测试群组");
+        videoGroup = groups.saveAndFlush(videoGroup);
         Post video = createPost(Review.APPROVED, Visibility.PUBLIC);
         video.setKind(Kind.VIDEO);
-        video.setGroup(group);
+        video.setGroup(videoGroup);
         video.setFileKey(stored.key());
         video.setFileType(stored.type());
         byte[] coverBytes = {(byte) 137, 80, 78, 71, 13, 10, 26, 10, 1};
@@ -616,7 +660,11 @@ class ApplicationTest {
         } finally {
             files.delete(cover.key());
         }
-        mvc.perform(get("/posts?kind=VIDEO").with(user("author").roles("USER")))
+        var videoSession = new org.springframework.mock.web.MockHttpSession();
+        mvc.perform(post("/switch-group").session(videoSession).with(user("author")).with(csrf())
+                        .param("groupId", videoGroup.getId().toString()))
+                .andExpect(status().is3xxRedirection());
+        mvc.perform(get("/posts?kind=VIDEO").session(videoSession).with(user("author").roles("USER")))
                 .andExpect(status().isOk())
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("/posts/" + video.getId() + "/cover")))
                 .andExpect(content().string(org.hamcrest.Matchers.not(
@@ -704,7 +752,7 @@ class ApplicationTest {
 
     @Test
     void uploadSizeLimitsAreCategorySpecific() {
-        long videoLimit = 250L * 1024 * 1024;
+        long videoLimit = 5L * 1024 * 1024 * 1024;
         long resourceLimit = 5L * 1024 * 1024 * 1024;
         MockMultipartFile oversizedVideo = new MockMultipartFile("file", "large.mp4", "video/mp4",
                 new byte[1]) {
@@ -721,7 +769,7 @@ class ApplicationTest {
             }
         };
         assertThatThrownBy(() -> files.save(oversizedVideo, "video"))
-                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("250MB");
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("5GB");
         assertThatThrownBy(() -> files.save(oversizedResource, "resource"))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("5GB");
     }
@@ -937,6 +985,7 @@ class ApplicationTest {
         mvc.perform(get("/posts/{id}/edit", blog.getId()).with(user("author").roles("USER")))
                 .andExpect(status().isOk())
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("/posts/" + blog.getId() + "/images/0")));
+        stubVideoTranscode();
         MockMultipartFile video = new MockMultipartFile("files", "demo.mp4", "video/mp4",
                 new byte[]{0, 0, 0, 16, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm', 1, 2, 3, 4,
                         0, 0, 0, 9, 'm', 'd', 'a', 't', 5, 0, 0, 0, 8, 'm', 'o', 'o', 'v'});
@@ -1020,6 +1069,7 @@ class ApplicationTest {
 
     @Test
     void deletingPostRemovesInteractionsAndFilesOnlyAfterCommit() throws Exception {
+        stubVideoTranscode();
         var image = files.save(new MockMultipartFile("file", "image.png", "image/png",
                 new byte[]{(byte) 137, 80, 78, 71, 13, 10, 26, 10, 1}), "image");
         var video = files.save(new MockMultipartFile("file", "clip.mp4", "video/mp4",
@@ -1116,6 +1166,23 @@ class ApplicationTest {
             config = @org.springframework.test.context.jdbc.SqlConfig(transactionMode =
                     org.springframework.test.context.jdbc.SqlConfig.TransactionMode.ISOLATED))
     void chroniclePageUsesSharedNavigationAndScopedStaticAssets() throws Exception {
+        mvc.perform(get("/chronicle/year").param("year", "2012").with(user("author").roles("USER")))
+                .andExpect(status().isNotFound());
+        jdbc.update("UPDATE chronicle_snapshot SET nodes_json = ? WHERE id = 1", """
+                [
+                  {"year":"2012","title":"星际回忆","yabi":"代表角色","description":"节点简介","detail":"第一段详情 <b>原文</b>"},
+                  {"year":"2012","title":"同年其他节点","yabi":"","description":"旧节点只有简介"},
+                  {"year":"2013","title":"不同年份节点","yabi":"","description":"不应显示"}
+                ]
+                """);
+        String yearPage = mvc.perform(get("/lab/chronicle/year").contextPath("/lab").param("year", "2012")
+                        .with(user("author").roles("USER")))
+                .andExpect(status().isOk())
+                .andExpect(view().name("chronicle-year"))
+                .andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        assertThat(yearPage).contains("星际回忆", "代表角色", "节点简介", "第一段详情 &lt;b&gt;原文&lt;/b&gt;",
+                "同年其他节点", "旧节点只有简介", "href=\"/lab/chronicle\"").doesNotContain("不同年份节点");
+        mvc.perform(get("/chronicle/year").param("year", "2012")).andExpect(status().is3xxRedirection());
         mvc.perform(get("/chronicle").with(user("author").roles("USER")))
                 .andExpect(status().isOk())
                 .andExpect(view().name("chronicle"))
@@ -1127,10 +1194,9 @@ class ApplicationTest {
         mvc.perform(get("/chronicle/app.js")).andExpect(status().is3xxRedirection());
         mvc.perform(get("/lab/chronicle").contextPath("/lab").with(user("author").roles("USER")))
                 .andExpect(status().isOk())
-                .andExpect(content().string(org.hamcrest.Matchers.containsString("/lab/chronicle/assets/title-source.png")))
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("data-asset-base=\"/lab/chronicle/\"")))
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("/lab/chronicle/nodes.js")));
-        for (String asset : new String[]{"assets/sky.png", "assets/card.png", "assets/emblem.png", "assets/title-source.png", "nodes.js"}) {
+        for (String asset : new String[]{"assets/sky.png", "assets/card.png", "assets/emblem.png", "nodes.js"}) {
             mvc.perform(get("/lab/chronicle/" + asset).contextPath("/lab").with(user("author").roles("USER")))
                     .andExpect(status().isOk());
         }

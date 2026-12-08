@@ -75,10 +75,11 @@ public class SiteController {
     private final Groups groups;
     private final FileStore files;
     private final JdbcTemplate jdbc;
+    private final ChronicleController chronicle;
 
     public SiteController(LabService service, Users users, Logs logs, Friendships friends, Posts posts, Tags tags,
             Comments comments, PostLikes postLikes, Folders folders, Resources resources, Groups groups, FileStore files,
-            JdbcTemplate jdbc) {
+            JdbcTemplate jdbc, ChronicleController chronicle) {
         this.service = service;
         this.users = users;
         this.logs = logs;
@@ -92,6 +93,7 @@ public class SiteController {
         this.groups = groups;
         this.files = files;
         this.jdbc = jdbc;
+        this.chronicle = chronicle;
     }
 
     private User current(Authentication auth) {
@@ -218,6 +220,20 @@ public class SiteController {
         return "dashboard";
     }
 
+    private String postImageUrl(Post post, int index) {
+        if (index < 0 || index >= post.getImageKeys().size()) {
+            return "";
+        }
+        String key = post.getImageKeys().get(index);
+        if (post.getReview() == Review.APPROVED && post.getVisibility() == Visibility.PUBLIC) {
+            String directUrl = files.temporaryUrl(key, 1800).orElse(null);
+            if (directUrl != null) {
+                return directUrl;
+            }
+        }
+        return "/posts/" + post.getId() + "/images/" + index;
+    }
+
     @GetMapping("/recommended")
     public String recommended(@RequestParam(required = false) String cursor, Model model) {
         populateFeed(cursor, model);
@@ -252,6 +268,13 @@ public class SiteController {
                 beforeId, org.springframework.data.domain.PageRequest.of(0, 6));
         List<Post> feed = entries.stream().limit(5).map(Repositories.Posts.DiscussionEntry::getPost).toList();
         model.addAttribute("feedPosts", feed);
+        var feedImageUrls = new java.util.HashMap<Long, String>();
+        for (Post post : feed) {
+            if (!post.getImageKeys().isEmpty()) {
+                feedImageUrls.put(post.getId(), postImageUrl(post, 0));
+            }
+        }
+        model.addAttribute("feedImageUrls", feedImageUrls);
         model.addAttribute("feedActivity", entries.stream().collect(java.util.stream.Collectors.toMap(
                 entry -> entry.getPost().getId(), Repositories.Posts.DiscussionEntry::getActivity)));
         model.addAttribute("feedSummaries", feed.stream().collect(java.util.stream.Collectors.toMap(Post::getId, post -> {
@@ -275,8 +298,24 @@ public class SiteController {
     }
 
     @GetMapping("/chronicle/year")
-    public String chronicleYear(@RequestParam String year, Model model, ChronicleController chronicle) {
+    public String chronicleYear(@RequestParam String year, Model model) {
+        ChronicleController.Snapshot snapshot = chronicle.get();
+        List<ChronicleYearEntry> entries = new ArrayList<>();
+        for (com.fasterxml.jackson.databind.JsonNode node : snapshot.nodes()) {
+            if (node.path("year").asText().equals(year)) {
+                entries.add(new ChronicleYearEntry(node.path("title").asText(), node.path("yabi").asText(),
+                        node.path("description").asText(), node.path("detail").asText()));
+            }
+        }
+        if (entries.isEmpty()) {
+            throw new NoSuchElementException("该年份没有编年史节点。");
+        }
+        model.addAttribute("chronicleYear", year);
+        model.addAttribute("chronicleEntries", entries);
         return "chronicle-year";
+    }
+
+    public record ChronicleYearEntry(String title, String yabi, String description, String detail) {
     }
 
     @GetMapping("/works")
@@ -561,14 +600,9 @@ public class SiteController {
         User viewer = current(auth);
         service.incrementView(post, viewer);
         model.addAttribute("post", post);
-        boolean publiclyCacheableImages = post.getReview() == Review.APPROVED
-                && post.getVisibility() == Visibility.PUBLIC;
         List<String> imageUrls = new ArrayList<>();
         for (int index = 0; index < post.getImageKeys().size(); index++) {
-            String key = post.getImageKeys().get(index);
-            String imageUrl = publiclyCacheableImages
-                    ? files.temporaryUrl(key, 1800).orElse(null) : null;
-            imageUrls.add(imageUrl == null ? "/posts/" + post.getId() + "/images/" + index : imageUrl);
+            imageUrls.add(postImageUrl(post, index));
         }
         model.addAttribute("imageUrls", imageUrls);
         model.addAttribute("postDateLabel", postDateLabel(post));
@@ -700,6 +734,16 @@ public class SiteController {
             throw new IllegalArgumentException("图片不存在");
         }
         String key = post.getImageKeys().get(index);
+        if (post.getReview() == Review.APPROVED && post.getVisibility() == Visibility.PUBLIC) {
+            var directUrl = files.temporaryUrl(key, 1800);
+            if (directUrl.isPresent()) {
+                return ResponseEntity.status(HttpStatus.FOUND)
+                        .location(java.net.URI.create(directUrl.get()))
+                        .cacheControl(CacheControl.maxAge(java.time.Duration.ofMinutes(5)).cachePrivate())
+                        .varyBy(HttpHeaders.COOKIE)
+                        .build();
+            }
+        }
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())
                 .header(HttpHeaders.CONTENT_DISPOSITION, "inline")
@@ -919,8 +963,18 @@ public class SiteController {
                 || !group.getAvatarType().matches("image/(png|jpeg|webp)")) {
             throw new NoSuchElementException("群组头像不存在");
         }
+        CacheControl avatarCache = CacheControl.maxAge(java.time.Duration.ofMinutes(5)).cachePrivate();
+        var directUrl = files.temporaryUrl(group.getAvatarKey(), 1800);
+        if (directUrl.isPresent()) {
+            return ResponseEntity.status(HttpStatus.FOUND)
+                    .location(java.net.URI.create(directUrl.get()))
+                    .cacheControl(avatarCache)
+                    .varyBy(HttpHeaders.COOKIE)
+                    .build();
+        }
         return ResponseEntity.ok()
-                .cacheControl(CacheControl.noStore())
+                .cacheControl(avatarCache)
+                .varyBy(HttpHeaders.COOKIE)
                 .header("X-Content-Type-Options", "nosniff")
                 .contentType(MediaType.parseMediaType(group.getAvatarType()))
                 .body(files.load(group.getAvatarKey()));

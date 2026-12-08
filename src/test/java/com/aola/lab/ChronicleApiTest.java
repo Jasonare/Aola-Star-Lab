@@ -52,11 +52,16 @@ class ChronicleApiTest {
         mvc.perform(get("/chronicle/api")).andExpect(status().isUnauthorized());
         mvc.perform(put("/chronicle/api").with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body(0, List.of())))
                 .andExpect(status().isUnauthorized());
-        mvc.perform(put("/chronicle/api").with(user("alice")).contentType(MediaType.APPLICATION_JSON).content(body(0, List.of())))
+        mvc.perform(put("/chronicle/api").with(user("alice")).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(body(0, List.of())))
+                .andExpect(status().isForbidden());
+        mvc.perform(put("/chronicle/api").with(user("alice").roles("ADMIN"))
+                        .contentType(MediaType.APPLICATION_JSON).content(body(0, List.of())))
                 .andExpect(status().isForbidden());
         mvc.perform(get("/chronicle/api").with(user("alice"))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.version").value(0)).andExpect(jsonPath("$.nodes").isEmpty());
-        mvc.perform(put("/chronicle/api").with(user("alice")).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body(0, List.of())))
+        mvc.perform(put("/chronicle/api").with(user("alice").roles("ADMIN")).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(body(0, List.of())))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.version").value(1)).andExpect(jsonPath("$.nodes").isEmpty());
         mvc.perform(get("/chronicle/api").with(user("bob"))).andExpect(jsonPath("$.version").value(1)).andExpect(jsonPath("$.nodes").isEmpty());
     }
@@ -64,18 +69,18 @@ class ChronicleApiTest {
     @Test
     void validationAndConflicts() throws Exception {
         for (String url : List.of("javascript:alert(1)", "http://example.com/x", "//example.com/x", "assets/../secret", "https://user@example.com/a", "assets/a.png\")")) {
-            mvc.perform(put("/chronicle/api").with(user("alice")).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body(0, List.of(node(url)))))
+            mvc.perform(put("/chronicle/api").with(user("alice").roles("ADMIN")).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body(0, List.of(node(url)))))
                     .andExpect(status().isBadRequest());
         }
         for (Object invalid : List.of(List.of(Map.of("year", "2010")), List.of(node("assets/sky.png")).get(0),
                 java.util.Collections.nCopies(201, node("")), List.of(Map.of("year", "x".repeat(17), "title", "t", "yabi", "", "background", "", "description", "")))) {
-            mvc.perform(put("/chronicle/api").with(user("alice")).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body(0, invalid)))
+            mvc.perform(put("/chronicle/api").with(user("alice").roles("ADMIN")).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body(0, invalid)))
                     .andExpect(status().isBadRequest());
         }
-        mvc.perform(put("/chronicle/api").with(user("alice")).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(put("/chronicle/api").with(user("alice").roles("ADMIN")).with(csrf()).contentType(MediaType.APPLICATION_JSON)
                 .content(body(0, List.of(node("assets/sky.png#hue=-35"), node("https://example.com/a.png")))))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.version").value(1));
-        mvc.perform(put("/chronicle/api").with(user("bob")).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body(0, List.of())))
+        mvc.perform(put("/chronicle/api").with(user("bob").roles("ADMIN")).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body(0, List.of())))
                 .andExpect(status().isConflict());
         mvc.perform(get("/chronicle/api").with(user("alice"))).andExpect(jsonPath("$.nodes.length()").value(2));
     }
@@ -85,8 +90,8 @@ class ChronicleApiTest {
         var executor = Executors.newFixedThreadPool(2);
         var start = new java.util.concurrent.CountDownLatch(1);
         try {
-            var a = executor.submit(() -> { start.await(); return mvc.perform(put("/chronicle/api").with(user("alice")).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body(0, List.of(node(""))))).andReturn().getResponse().getStatus(); });
-            var b = executor.submit(() -> { start.await(); return mvc.perform(put("/chronicle/api").with(user("bob")).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body(0, List.of()))).andReturn().getResponse().getStatus(); });
+            var a = executor.submit(() -> { start.await(); return mvc.perform(put("/chronicle/api").with(user("alice").roles("ADMIN")).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body(0, List.of(node(""))))).andReturn().getResponse().getStatus(); });
+            var b = executor.submit(() -> { start.await(); return mvc.perform(put("/chronicle/api").with(user("bob").roles("ADMIN")).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body(0, List.of()))).andReturn().getResponse().getStatus(); });
             start.countDown();
             assertThat(List.of(a.get(), b.get())).containsExactlyInAnyOrder(200, 409);
         } finally {
@@ -98,7 +103,7 @@ class ChronicleApiTest {
     void missingMigrationDoesNotSilentlySeed() throws Exception {
         jdbc.update("DELETE FROM chronicle_snapshot");
         mvc.perform(get("/chronicle/api").with(user("alice"))).andExpect(status().isServiceUnavailable());
-        mvc.perform(put("/chronicle/api").with(user("alice")).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body(0, List.of())))
+        mvc.perform(put("/chronicle/api").with(user("alice").roles("ADMIN")).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body(0, List.of())))
                 .andExpect(status().isServiceUnavailable());
     }
 }
