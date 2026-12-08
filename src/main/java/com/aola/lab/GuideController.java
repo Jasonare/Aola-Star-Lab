@@ -5,19 +5,14 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
-import java.io.IOException;
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.Map;
-import java.util.Set;
-import java.util.UUID;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import jakarta.servlet.http.HttpSession;
+import org.springframework.core.io.Resource;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
-import org.springframework.core.io.Resource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Controller;
@@ -28,16 +23,27 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseBody;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
 @Controller
 public class GuideController {
-    private static final long MAX_VERSION = 9007199254740991L;
-    private static final Set<String> NODE_FIELDS = Set.of("id", "parentId", "title", "blocks");
+    private static final long MAX_VERSION = 9_007_199_254_740_991L;
+    // 旧版最多有 200 个节点，拆分目录与正文后最多需要 400 个节点。
+    private static final int MAX_NODES = 400;
+    private static final String FOLDER = "folder";
+    private static final String GUIDE = "guide";
+    private static final Set<String> DIRECTORY_FIELDS = Set.of("id", "parentId", "title", "type");
 
     private final JdbcTemplate jdbc;
     private final ObjectMapper mapper;
@@ -84,15 +90,66 @@ public class GuideController {
         return jdbc.query("SELECT version, nodes_json FROM guide_snapshot WHERE group_id = ?", rs -> {
             if (!rs.next()) return null;
             try {
-                return new Snapshot(rs.getLong(1), mapper.readTree(rs.getString(2)));
+                return new Snapshot(rs.getLong(1), normalizeLegacyNodes(mapper.readTree(rs.getString(2))));
             } catch (IOException ex) {
                 throw new IllegalStateException("攻略数据损坏", ex);
             }
         }, groupId);
     }
 
+    /** 读取时兼容未分类型的旧快照；只有管理员保存时才写入新结构。 */
+    private ArrayNode normalizeLegacyNodes(JsonNode stored) {
+        if (!(stored instanceof ArrayNode array)) {
+            throw new IllegalStateException("攻略数据格式无效");
+        }
+        Set<String> usedIds = new HashSet<>();
+        array.forEach(node -> usedIds.add(node.path("id").asText()));
+        ArrayNode normalized = mapper.createArrayNode();
+        for (JsonNode item : array) {
+            if (!(item instanceof ObjectNode node)) {
+                throw new IllegalStateException("攻略节点格式无效");
+            }
+            normalized.add(node);
+            if (node.has("type")) {
+                continue;
+            }
+            boolean root = !node.hasNonNull("parentId");
+            JsonNode blocks = node.path("blocks");
+            boolean hasContent = blocks.isArray() && !blocks.isEmpty();
+            if (!root && hasContent) {
+                node.put("type", GUIDE);
+                continue;
+            }
+            node.put("type", FOLDER);
+            node.putArray("blocks");
+            if (root && hasContent) {
+                // 保留原目录 ID，给拆出的正文生成跨请求不变的独立 ID。
+                String parentId = node.path("id").asText();
+                ObjectNode guide = normalized.addObject();
+                guide.put("id", legacyGuideId(parentId, usedIds));
+                guide.put("parentId", parentId);
+                guide.put("title", node.path("title").asText());
+                guide.put("type", GUIDE);
+                guide.set("blocks", blocks);
+            }
+        }
+        return normalized;
+    }
+
+    private static String legacyGuideId(String parentId, Set<String> usedIds) {
+        int salt = 0;
+        String id;
+        do {
+            String seed = "legacy-guide:" + parentId + ":" + salt++;
+            id = UUID.nameUUIDFromBytes(seed.getBytes(StandardCharsets.UTF_8)).toString();
+        } while (!usedIds.add(id));
+        return id;
+    }
+
     private Snapshot createSnapshot(Long groupId) {
-        jdbc.update("INSERT INTO guide_snapshot (version, nodes_json, group_id) VALUES (0, '[]', ?)", groupId);
+        Integer nextId = jdbc.queryForObject("SELECT COALESCE(MAX(id), 0) + 1 FROM guide_snapshot", Integer.class);
+        jdbc.update("INSERT INTO guide_snapshot (id, version, nodes_json, group_id) VALUES (?, 0, '[]', ?)",
+                nextId, groupId);
         return new Snapshot(0L, mapper.createArrayNode());
     }
 
@@ -101,24 +158,35 @@ public class GuideController {
     public Snapshot saveDirectory(@RequestBody JsonNode body, HttpSession session) throws JsonProcessingException {
         long version = requestVersion(body, "nodes");
         JsonNode directory = body.path("nodes");
-        if (!directory.isArray() || directory.size() > 200) {
+        if (!directory.isArray() || directory.size() > MAX_NODES) {
             throw badRequest("攻略目录格式无效");
         }
         Long groupId = getGroupId(session);
         Snapshot current = readForUpdate(groupId, version);
-        Map<String, JsonNode> savedBlocks = new HashMap<>();
-        current.nodes().forEach(node -> savedBlocks.put(node.path("id").asText(), node.path("blocks")));
+        Map<String, JsonNode> savedNodes = new HashMap<>();
+        current.nodes().forEach(node -> savedNodes.put(node.path("id").asText(), node));
 
         ArrayNode nodes = mapper.createArrayNode();
-        for (JsonNode item : directory) {
-            if (!item.isObject() || item.size() != 3 || !item.has("id") || !item.has("parentId") || !item.has("title")) {
-                throw badRequest("攻略目录只能提交 ID、父目录和标题");
+        for (JsonNode entry : directory) {
+            if (!(entry instanceof ObjectNode item) || item.size() != DIRECTORY_FIELDS.size()) {
+                throw badRequest("攻略目录只能提交 ID、父目录、标题和类型");
             }
-            var node = nodes.addObject();
-            node.set("id", item.get("id"));
-            node.set("parentId", item.get("parentId"));
-            node.set("title", item.get("title"));
-            node.set("blocks", savedBlocks.getOrDefault(item.path("id").asText(), mapper.createArrayNode()));
+            for (String field : DIRECTORY_FIELDS) {
+                if (!item.has(field)) {
+                    throw badRequest("攻略目录字段无效");
+                }
+            }
+            String type = item.path("type").asText();
+            if (!FOLDER.equals(type) && !GUIDE.equals(type)) {
+                throw badRequest("攻略节点类型无效");
+            }
+            JsonNode saved = savedNodes.get(item.path("id").asText());
+            if (saved != null && !type.equals(saved.path("type").asText())) {
+                throw badRequest("不能更改已有节点的类型");
+            }
+            ObjectNode node = nodes.addObject();
+            node.setAll((ObjectNode) item);
+            node.set("blocks", saved != null && GUIDE.equals(type) ? saved.path("blocks") : mapper.createArrayNode());
         }
         validateDirectory(nodes);
         return writeSnapshot(groupId, version, nodes);
@@ -137,12 +205,15 @@ public class GuideController {
         Snapshot current = readForUpdate(groupId, version);
         for (JsonNode node : current.nodes()) {
             if (id.equals(node.path("id").asText())) {
+                if (!GUIDE.equals(node.path("type").asText())) {
+                    throw badRequest("目录节点不能保存攻略正文");
+                }
                 validateBlocks(blocks);
-                ((com.fasterxml.jackson.databind.node.ObjectNode) node).set("blocks", blocks);
+                ((ObjectNode) node).set("blocks", blocks);
                 return writeSnapshot(groupId, version, current.nodes());
             }
         }
-        throw new ResponseStatusException(HttpStatus.NOT_FOUND, "攻略目录不存在，请先保存目录");
+        throw new ResponseStatusException(HttpStatus.NOT_FOUND, "攻略不存在，请先新增攻略");
     }
 
     private long requestVersion(JsonNode body, String payloadField) {
@@ -193,13 +264,11 @@ public class GuideController {
     private void validateDirectory(ArrayNode nodes) {
         Map<String, JsonNode> byId = new HashMap<>();
         for (JsonNode node : nodes) {
-            if (!node.isObject() || node.size() != NODE_FIELDS.size()) throw badRequest("攻略目录格式无效");
-            for (String field : NODE_FIELDS) if (!node.has(field)) throw badRequest("攻略目录格式无效");
             if (!node.get("id").isTextual() || !isUuid(node.get("id").textValue())
                     || !(node.get("parentId").isNull() || node.get("parentId").isTextual())
                     || !node.get("title").isTextual() || node.get("title").textValue().isBlank()
-                    || node.get("title").textValue().length() > 100) {
-                throw badRequest("攻略目录格式无效");
+                    || node.get("title").textValue().length() > 100 || !node.path("blocks").isArray()) {
+                throw badRequest("攻略节点格式无效");
             }
             if (byId.putIfAbsent(node.get("id").textValue(), node) != null) {
                 throw badRequest("攻略目录包含重复 ID");
@@ -207,10 +276,16 @@ public class GuideController {
         }
         for (JsonNode node : nodes) {
             JsonNode parentId = node.get("parentId");
-            if (!parentId.isNull()) {
-                JsonNode parent = byId.get(parentId.textValue());
-                if (parent == null) throw badRequest("攻略子目录的父目录不存在");
-                if (!parent.get("parentId").isNull()) throw badRequest("攻略最多支持两级目录");
+            if (parentId.isNull()) {
+                if (!FOLDER.equals(node.path("type").asText())) throw badRequest("一级节点必须是目录");
+                continue;
+            }
+            JsonNode parent = byId.get(parentId.asText());
+            if (parent == null || !FOLDER.equals(parent.path("type").asText())) {
+                throw badRequest("子节点必须归属已有目录");
+            }
+            if (FOLDER.equals(node.path("type").asText()) && !parent.path("parentId").isNull()) {
+                throw badRequest("目录最多支持两级");
             }
         }
     }

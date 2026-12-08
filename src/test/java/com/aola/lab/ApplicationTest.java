@@ -136,10 +136,15 @@ class ApplicationTest {
         var reader = user("other").roles("USER");
         mvc.perform(get("/lab/guides").contextPath("/lab").with(reader))
                 .andExpect(status().isOk())
-                .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("id=\"guide-edit-toggle\""))))
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("/lab/guides/images/")));
-        mvc.perform(get("/guides").with(adminSession)).andExpect(status().isOk())
-                .andExpect(content().string(org.hamcrest.Matchers.containsString("id=\"guide-sidebar-admin\"")));
+        String readerPage = mvc.perform(get("/guides").with(reader))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        assertThat(readerPage).doesNotContain("id=\"guide-edit-toggle\"", "id=\"guide-add-root\"",
+                "id=\"guide-add-dialog\"");
+        String adminPage = mvc.perform(get("/guides").with(adminSession))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        assertThat(adminPage).contains("id=\"guide-add-root\"", "id=\"guide-add-dialog\"",
+                "id=\"guide-add-confirm\"", "保存</button>");
         mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put("/guides/api/directory")
                 .with(reader).with(csrf()).contentType("application/json").content("{\"version\":0,\"nodes\":[]}"))
                 .andExpect(status().isForbidden());
@@ -158,8 +163,9 @@ class ApplicationTest {
             var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
             var directory = mapper.createObjectNode().put("version", 0);
             var nodes = directory.putArray("nodes");
-            nodes.addObject().put("id", root).putNull("parentId").put("title", "游戏入门");
-            var article = nodes.addObject().put("id", child).put("parentId", root).put("title", "攻略示例");
+            nodes.addObject().put("id", root).putNull("parentId").put("title", "游戏入门").put("type", "folder");
+            var article = nodes.addObject().put("id", child).put("parentId", root).put("title", "攻略示例")
+                    .put("type", "guide");
             String directoryPath = "/guides/api/directory";
             String contentPath = "/guides/api/content/{id}";
             mvc.perform(put(directoryPath).with(adminSession).contentType("application/json")
@@ -192,22 +198,80 @@ class ApplicationTest {
 
             directory.put("version", 2);
             var invalid = directory.deepCopy();
-            ((com.fasterxml.jackson.databind.node.ArrayNode) invalid.get("nodes")).addObject()
-                    .put("id", java.util.UUID.randomUUID().toString()).put("parentId", child).put("title", "三级");
+            invalid.withArray("nodes").addObject().put("id", java.util.UUID.randomUUID().toString())
+                    .put("parentId", child).put("title", "攻略下的目录").put("type", "folder");
             mvc.perform(put(directoryPath).with(adminSession).with(csrf()).contentType("application/json")
                     .content(invalid.toString())).andExpect(status().isBadRequest());
             article.put("title", "已改名");
             mvc.perform(put(directoryPath).with(adminSession).with(csrf()).contentType("application/json")
                     .content(directory.toString())).andExpect(status().isOk());
-            directory.put("version", 3);
-            ((com.fasterxml.jackson.databind.node.ObjectNode) nodes.get(0)).putArray("blocks");
-            article.set("blocks", blocks);
             mvc.perform(get("/guides/api").with(reader)).andExpect(status().isOk())
-                    .andExpect(content().json(directory.toString(), org.springframework.test.json.JsonCompareMode.STRICT));
+                    .andExpect(jsonPath("$.version").value(3))
+                    .andExpect(jsonPath("$.nodes[1].title").value("已改名"))
+                    .andExpect(jsonPath("$.nodes[1].blocks[2].text").value(markdown));
+            String subfolderId = java.util.UUID.randomUUID().toString();
+            String leafGuideId = java.util.UUID.randomUUID().toString();
+            directory.put("version", 3);
+            nodes.addObject().put("id", subfolderId).put("parentId", root).put("title", "进阶")
+                    .put("type", "folder");
+            nodes.addObject().put("id", leafGuideId).put("parentId", subfolderId).put("title", "进阶攻略")
+                    .put("type", "guide");
+            mvc.perform(put(directoryPath).with(adminSession).with(csrf()).contentType("application/json")
+                    .content(directory.toString())).andExpect(status().isOk()).andExpect(jsonPath("$.version").value(4));
+            mvc.perform(put(contentPath, subfolderId).with(adminSession).with(csrf()).contentType("application/json")
+                    .content("{\"version\":4,\"blocks\":[]}")).andExpect(status().isBadRequest());
             mvc.perform(get("/guides/images/{id}", imageId).with(reader)).andExpect(status().isOk())
                     .andExpect(content().contentType("image/png")).andExpect(content().bytes(png.getBytes()));
         } finally {
             files.delete(fileKey);
+        }
+    }
+
+    @Test
+    void groupAvatarAppearsInSwitcherAndRecommendedCards() throws Exception {
+        var group = new Model.PlatformGroup();
+        group.setName("带头像群组");
+        Long groupId = groups.saveAndFlush(group).getId();
+        var fallbackGroup = new Model.PlatformGroup();
+        fallbackGroup.setName("默认头像群组");
+        groups.saveAndFlush(fallbackGroup);
+        byte[] image = java.util.Base64.getDecoder().decode(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a8t0AAAAASUVORK5CYII=");
+        var adminSession = user("adminuser").roles("ADMIN");
+        var reader = user("other").roles("USER");
+        try {
+            mvc.perform(multipart("/admin/groups/{id}/edit", groupId)
+                    .file(new MockMultipartFile("avatar", "group.png", "image/png", image))
+                    .param("name", group.getName()).with(adminSession).with(csrf()))
+                    .andExpect(header().string("Location", "/admin?tab=groups-tab"));
+            entityManager.flush();
+            assertThat(group.getAvatarType()).isEqualTo("image/png");
+            var discussion = createPost(Review.APPROVED, Visibility.PUBLIC);
+            discussion.setKind(Kind.DISCUSSION);
+            discussion.setGroup(group);
+            posts.saveAndFlush(discussion);
+            discussion = createPost(Review.APPROVED, Visibility.PUBLIC);
+            discussion.setKind(Kind.DISCUSSION);
+            discussion.setGroup(fallbackGroup);
+            posts.saveAndFlush(discussion);
+
+            String path = "/lab/groups/" + groupId + "/avatar";
+            String page = mvc.perform(get("/lab/recommended").contextPath("/lab").with(reader)
+                    .sessionAttr("currentGroupId", fallbackGroup.getId()))
+                    .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+            assertThat(page).contains("class=\"group-switch-option-label\"", "class=\"group-switch-icon\" src=\"" + path,
+                    "class=\"group-switch-icon group-switch-placeholder\"");
+            String batch = mvc.perform(get("/lab/recommended/api").contextPath("/lab").with(reader))
+                    .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+            assertThat(page).contains("<img class=\"feed-group-mark\" src=\"" + path + "\"");
+            assertThat(batch).contains("<img class=\"feed-group-mark\" src=\"" + path + "\"",
+                    "<span class=\"feed-group-mark\" aria-hidden=\"true\">");
+            mvc.perform(get(path).contextPath("/lab").with(reader)).andExpect(status().isOk())
+                    .andExpect(content().contentType("image/png")).andExpect(content().bytes(image));
+        } finally {
+            if (group.getAvatarKey() != null) {
+                files.delete(group.getAvatarKey());
+            }
         }
     }
 

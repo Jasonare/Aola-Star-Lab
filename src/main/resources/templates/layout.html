@@ -51,7 +51,7 @@
                                  th:with="activeGroup=${currentGroup != null ? currentGroup : allGroups[0]}">
                             <summary class="group-switch-trigger" aria-label="切换平台群组"
                                      th:attr="aria-label=|切换平台群组，当前：${activeGroup.name}|">
-                                <svg class="group-switch-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5"/></svg>
+                                <img class="group-switch-icon" th:if="${activeGroup.avatarKey != null}" th:src="@{/groups/{id}/avatar(id=${activeGroup.id})}" alt=""><svg class="group-switch-icon" th:unless="${activeGroup.avatarKey != null}" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5"/></svg>
                                 <span class="group-switch-name" th:text="${activeGroup.name}"></span>
                                 <svg class="group-switch-chevron" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
                             </summary>
@@ -61,7 +61,13 @@
                                     <li th:each="g : ${allGroups}">
                                         <button type="submit" name="groupId" class="group-switch-option"
                                                 th:value="${g.id}" th:attr="aria-current=${activeGroup.id == g.id ? 'true' : null}">
-                                            <span th:text="${g.name}"></span>
+                                            <span class="group-switch-option-label">
+                                                <img class="group-switch-icon" th:if="${g.avatarKey != null}"
+                                                     th:src="@{/groups/{id}/avatar(id=${g.id})}" alt="" decoding="async">
+                                                <span class="group-switch-icon group-switch-placeholder"
+                                                      th:unless="${g.avatarKey != null}" aria-hidden="true">✦</span>
+                                                <span th:text="${g.name}"></span>
+                                            </span>
                                             <span class="group-switch-current" th:if="${activeGroup.id == g.id}">✓ 当前</span>
                                         </button>
                                     </li>

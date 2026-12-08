@@ -38,6 +38,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.core.io.Resource;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -889,9 +890,29 @@ public class SiteController {
         }
         group.setName(name);
         group.setDescription(cleanDescription);
+        FileStore.Stored avatarFile = null;
+        if (avatar != null && !avatar.isEmpty()) {
+            avatarFile = files.save(avatar, "group-avatar");
+            group.setAvatarKey(avatarFile.key());
+            group.setAvatarType(avatarFile.type());
+        }
         groups.save(group);
         redirect.addFlashAttribute("groupEditSuccess", "群组信息已更新。");
         return "redirect:/admin?tab=groups-tab";
+    }
+
+    @GetMapping("/groups/{id}/avatar")
+    public ResponseEntity<Resource> groupAvatar(@PathVariable Long id) {
+        PlatformGroup group = groups.findById(id).orElseThrow();
+        if (group.getAvatarKey() == null || group.getAvatarType() == null
+                || !group.getAvatarType().matches("image/(png|jpeg|webp)")) {
+            throw new NoSuchElementException("群组头像不存在");
+        }
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore())
+                .header("X-Content-Type-Options", "nosniff")
+                .contentType(MediaType.parseMediaType(group.getAvatarType()))
+                .body(files.load(group.getAvatarKey()));
     }
 
     @Transactional

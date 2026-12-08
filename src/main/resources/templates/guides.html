@@ -21,21 +21,7 @@
                     <div class="guide-sidebar-header">
                         <h2>攻略目录</h2>
                         <div th:if="${isAdmin}" class="guide-sidebar-add">
-                            <button type="button" id="guide-add-root" class="guide-sidebar-add-btn" title="新增目录" aria-label="新增目录" aria-expanded="false" aria-controls="guide-directory-menu">＋</button>
-                            <div id="guide-directory-menu" class="guide-floating-menu guide-directory-menu" hidden>
-                                <button type="button" id="guide-add-directory">新增目录</button>
-                                <button type="button" id="guide-add-child" disabled>新增子目录</button>
-                                <button type="button" id="guide-save-directory" disabled>保存</button>
-                                <div id="guide-node-actions" class="guide-node-actions" hidden>
-                                    <label for="guide-name">编辑目录名称</label>
-                                    <input id="guide-name" maxlength="80" placeholder="目录标题">
-                                    <div class="guide-node-actions-row">
-                                        <button type="button" id="guide-up">上移</button>
-                                        <button type="button" id="guide-down">下移</button>
-                                        <button type="button" id="guide-remove" class="guide-btn-danger">删除</button>
-                                    </div>
-                                </div>
-                            </div>
+                            <button type="button" id="guide-add-root" class="guide-sidebar-add-btn" title="新增目录" aria-label="新增目录">＋</button>
                         </div>
                     </div>
                     <nav id="guide-tree" aria-label="攻略条目"></nav>
@@ -64,7 +50,7 @@
                             <div class="guide-toolbar-actions">
                                 <button type="button" id="guide-tb-image">插入图片</button>
                                 <button type="button" id="guide-preview-toggle" aria-pressed="false">预览</button>
-                                <button type="button" id="guide-save" class="guide-tb-save" disabled>发布</button>
+                                <button type="button" id="guide-save" class="guide-tb-save" disabled>保存</button>
                             </div>
                         </div>
                     </header>
@@ -78,6 +64,19 @@
                     <input id="guide-upload" th:if="${isAdmin}" type="file" accept="image/png,image/jpeg,image/webp" hidden>
                 </article>
             </div>
+            <dialog id="guide-add-dialog" class="guide-add-dialog" aria-labelledby="guide-add-title" th:if="${isAdmin}">
+                <form method="dialog" id="guide-add-form">
+                    <h2 id="guide-add-title">新增目录</h2>
+                    <p id="guide-add-parent" class="guide-add-parent" hidden></p>
+                    <label id="guide-add-label" for="guide-add-name">目录名称</label>
+                    <input id="guide-add-name" maxlength="80" required aria-describedby="guide-add-error">
+                    <p id="guide-add-error" class="guide-add-error" role="alert"></p>
+                    <div class="guide-add-dialog-actions">
+                        <button type="button" class="guide-btn-secondary" id="guide-add-cancel">取消</button>
+                        <button type="submit" id="guide-add-confirm">确认新增</button>
+                    </div>
+                </form>
+            </dialog>
         </main>
         <script defer th:src="@{/js/guides.js}"></script>
     </body>

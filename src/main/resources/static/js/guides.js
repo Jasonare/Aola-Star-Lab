@@ -18,20 +18,28 @@
     const upload = byId('guide-upload');
     const saveButton = byId('guide-save');
     const formatButtons = [...document.querySelectorAll('[data-format]')];
-    const name = byId('guide-name');
-    const directoryMenu = byId('guide-directory-menu');
-    const directoryMenuToggle = byId('guide-add-root');
+    const addDialog = byId('guide-add-dialog');
+    const addForm = byId('guide-add-form');
+    const addName = byId('guide-add-name');
+    const addRoot = byId('guide-add-root');
+    const addError = byId('guide-add-error');
+    let pendingAdd = null;
+    let activeMenu = null;
+    const expandedFolders = new Set();
     const maxLength = 200000;
     let version = 0, published = [], nodes = [], selectedId;
     let editing = false, busy = false, previewing = false;
 
-    const selected = () => nodes.find(node => node.id === selectedId);
-    const directory = list => list.map(({id, parentId, title}) => ({id, parentId, title}));
+    const FOLDER = 'folder';
+    const GUIDE = 'guide';
+    const isFolder = node => node?.type === FOLDER;
+    const findNode = id => nodes.find(node => node.id === id);
+    const selected = () => nodes.find(node => node.id === selectedId && node.type === GUIDE);
+    const directory = list => list.map(({id, parentId, title, type}) => ({id, parentId, title, type}));
     const blocksFor = id => published.find(node => node.id === id)?.blocks;
-    const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-    const directoryDirty = () => !equal(directory(nodes), directory(published));
-    const contentDirty = node => !!node && !equal(node.blocks, blocksFor(node.id) ?? []);
-    const hasDraft = () => directoryDirty() || nodes.some(contentDirty);
+    const contentDirty = node => node?.type === GUIDE
+        && JSON.stringify(node.blocks) !== JSON.stringify(blocksFor(node.id) ?? []);
+    const hasDraft = () => nodes.some(contentDirty);
     const el = (tag, text, className) => {
         const element = document.createElement(tag);
         if (text != null) element.textContent = text;
@@ -63,28 +71,111 @@
         }
         return response.json();
     }
+    function closeDirectoryMenu(restoreFocus = false) {
+        if (!activeMenu) return;
+        const {toggle, menu} = activeMenu;
+        activeMenu = null;
+        menu.hidden = true;
+        toggle.setAttribute('aria-expanded', 'false');
+        if (restoreFocus) toggle.focus();
+    }
+    function childrenOf(node) {
+        return nodes.filter(child => child.parentId === node.id);
+    }
+    function siblingFolders(node) {
+        return nodes.filter(other => other.parentId === node.parentId && isFolder(other));
+    }
+    function focusNode(id) {
+        if (id) byId(`guide-node-${id}`)?.focus();
+    }
     function renderTree() {
+        closeDirectoryMenu();
         const list = el('ul', null, 'guide-tree-list');
         function item(node) {
-            const row = el('li');
+            const row = el('li', null, `guide-tree-item guide-node-${node.type}`);
+            const itemRow = el('div', null, 'guide-tree-row');
             const button = el('button', null, 'guide-tree-button');
+            const folder = isFolder(node);
+            const expanded = folder && expandedFolders.has(node.id);
+            button.id = `guide-node-${node.id}`;
             button.type = 'button';
-            if (node.id === selectedId) button.setAttribute('aria-current', 'page');
-            button.append(icon(iconFor(node.title)), el('span', node.title || '未命名目录'), icon('angle-right', 'guide-tree-arrow'));
+            if (folder) button.setAttribute('aria-expanded', String(expanded));
+            if (node.id === selectedId) button.setAttribute('aria-current', folder ? 'true' : 'page');
+            const nodeIcon = folder ? (expanded ? 'folder-open-o' : 'folder-o') : 'file-text-o';
+            button.append(icon(nodeIcon), el('span', node.title || (folder ? '未命名目录' : '未命名攻略')),
+                icon('angle-right', 'guide-tree-arrow'));
             button.addEventListener('click', () => select(node.id));
-            row.append(button);
+            itemRow.append(button);
+            if (isAdmin && folder) {
+                const actions = el('div', null, 'guide-tree-actions');
+                const toggle = el('button', '⋯', 'guide-tree-actions-toggle');
+                toggle.type = 'button';
+                toggle.setAttribute('aria-label', `目录「${node.title || '未命名目录'}」操作`);
+                toggle.setAttribute('aria-expanded', 'false');
+                const menu = el('div', null, 'guide-tree-actions-menu');
+                menu.hidden = true;
+                const addChild = el('button', '新增子目录');
+                const addGuide = el('button', '新增攻略');
+                const moveUp = el('button', '上移');
+                const moveDown = el('button', '下移');
+                const remove = el('button', '删除', 'guide-btn-danger');
+                const buttons = node.parentId ? [addGuide, moveUp, moveDown, remove]
+                    : [addChild, addGuide, moveUp, moveDown, remove];
+                buttons.forEach(action => {
+                    action.type = 'button';
+                    menu.append(action);
+                });
+                const siblings = siblingFolders(node);
+                moveUp.dataset.unavailable = String(siblings[0]?.id === node.id);
+                moveDown.dataset.unavailable = String(siblings.at(-1)?.id === node.id);
+                [addChild, moveUp, moveDown].forEach(action => {
+                    action.disabled = action.dataset.unavailable === 'true';
+                });
+                addChild.addEventListener('click', () => openAddDialog(node.id, FOLDER));
+                addGuide.addEventListener('click', () => openAddDialog(node.id, GUIDE));
+                moveUp.addEventListener('click', () => shiftNode(node.id, -1));
+                moveDown.addEventListener('click', () => shiftNode(node.id, 1));
+                remove.addEventListener('click', () => removeNode(node.id));
+                const closeMenu = () => {
+                    if (activeMenu?.menu === menu) closeDirectoryMenu();
+                    else menu.hidden = true;
+                };
+                const openMenu = (pinned = false) => {
+                    if (busy) return;
+                    closeDirectoryMenu();
+                    activeMenu = {toggle, menu, pinned};
+                    menu.hidden = false;
+                    toggle.setAttribute('aria-expanded', 'true');
+                };
+                toggle.addEventListener('click', () => {
+                    if (activeMenu?.menu === menu && activeMenu.pinned) closeMenu();
+                    else openMenu(true);
+                });
+                actions.addEventListener('pointerenter', event => {
+                    if (event.pointerType === 'mouse' && !activeMenu?.pinned) openMenu();
+                });
+                actions.addEventListener('pointerleave', () => {
+                    if (!activeMenu?.pinned && !actions.contains(document.activeElement)) closeMenu();
+                });
+                actions.addEventListener('focusout', event => {
+                    if (!actions.contains(event.relatedTarget) && !actions.matches(':hover')) closeMenu();
+                });
+                menu.addEventListener('click', event => {
+                    const action = event.target.closest('button');
+                    if (action && !action.disabled) closeMenu();
+                });
+                actions.append(toggle, menu);
+                itemRow.append(actions);
+            }
+            row.append(itemRow);
+            if (folder && expanded) {
+                const childList = el('ul', null, 'guide-tree-children');
+                for (const child of childrenOf(node)) childList.append(item(child));
+                row.append(childList);
+            }
             return row;
         }
-        for (const root of nodes.filter(node => !node.parentId)) {
-            const rootItem = item(root);
-            const children = nodes.filter(node => node.parentId === root.id);
-            if (children.length) {
-                const childList = el('ul', null, 'guide-tree-children');
-                children.forEach(child => childList.append(item(child)));
-                rootItem.append(childList);
-            }
-            list.append(rootItem);
-        }
+        for (const folder of nodes.filter(node => !node.parentId && isFolder(node))) list.append(item(folder));
         tree.replaceChildren(list);
         if (!list.childElementCount) tree.append(el('p', '暂无攻略目录', 'guide-empty'));
     }
@@ -255,14 +346,22 @@
     }
     function renderContent() {
         const node = selected();
-        title.textContent = node?.title || '攻略专区';
-        byId('guide-title-icon').className = `fa fa-${iconFor(node?.title || '')}`;
+        const folder = findNode(selectedId);
+        title.textContent = node?.title || folder?.title || '攻略专区';
+        byId('guide-title-icon').className = `fa fa-${node ? iconFor(node.title) : 'folder-open-o'}`;
         content.replaceChildren();
-        if (!node?.blocks.length) {
-            content.append(el('p', node ? '该攻略暂时没有正文。' : '攻略内容正在整理中，敬请期待。', 'guide-empty'));
+        if (!node) {
+            const hint = !nodes.length ? '暂无攻略目录。' : !folder ? '展开左侧目录，选择攻略查看正文。'
+                : childrenOf(folder).length ? '请选择目录下的攻略查看正文。' : '此目录暂无内容。';
+            content.append(el('p', hint, 'guide-empty'));
             return;
         }
-        for (const block of node.blocks) {
+        const savedBlocks = blocksFor(node.id) ?? [];
+        if (!savedBlocks.length) {
+            content.append(el('p', '该攻略暂时没有正文。', 'guide-empty'));
+            return;
+        }
+        for (const block of savedBlocks) {
             if (block.type === 'markdown') renderMarkdown(block.text, content);
             else if (block.type === 'code') content.append(codeBlock(block.text, block.language));
             else if (block.type === 'image') {
@@ -296,23 +395,24 @@
     function syncControls() {
         if (!isAdmin) return;
         const node = selected();
-        byId('guide-toolbar').hidden = !editing;
-        byId('guide-node-actions').hidden = !node;
-        byId('guide-add-directory').disabled = busy;
-        directoryMenuToggle.disabled = busy;
-        directoryMenuToggle.setAttribute('aria-expanded', String(!directoryMenu.hidden));
-        byId('guide-add-child').disabled = busy || !node || !!node.parentId;
-        editToggle.hidden = !node && !editing;
+        byId('guide-toolbar').hidden = !editing || !node;
+        addRoot.disabled = busy;
+        addName.readOnly = busy;
+        byId('guide-add-confirm').disabled = busy;
+        byId('guide-add-cancel').disabled = busy;
+        for (const button of tree.querySelectorAll('.guide-tree-actions-toggle')) button.disabled = busy;
+        for (const button of tree.querySelectorAll('.guide-tree-actions-menu button')) {
+            button.disabled = busy || button.dataset.unavailable === 'true';
+        }
+        editToggle.hidden = !node;
         editToggle.disabled = busy;
         editToggle.querySelector('span').textContent = editing ? '退出编辑' : '编辑';
         for (const button of formatButtons) button.disabled = busy || !node || previewing;
         byId('guide-tb-image').disabled = busy || !node || previewing;
         previewToggle.disabled = busy || !node;
         saveButton.disabled = busy || !contentDirty(node) || !blocksFor(node?.id);
-        byId('guide-save-directory').disabled = busy || !directoryDirty();
         saveButton.title = node && !blocksFor(node.id) ? '请先保存目录，再保存正文' : '';
         source.readOnly = busy;
-        for (const id of ['guide-name', 'guide-up', 'guide-down', 'guide-remove']) byId(id).disabled = busy;
         editor.hidden = !editing;
         content.hidden = editing;
         byId('guide-markdown-help').hidden = !node;
@@ -321,27 +421,38 @@
         renderTree();
         renderContent();
         if (!isAdmin) return;
-        name.value = selected()?.title || '';
         if (editing) source.value = toSource(selected());
         setPreview(false);
         syncControls();
     }
     function select(id) {
-        if (busy || id === selectedId) return;
+        const node = findNode(id);
+        if (busy || !node) return;
+        const folder = isFolder(node);
+        if (!folder && selectedId === id) return;
+        if (editing && hasDraft() && !window.confirm('切换节点将放弃尚未保存的正文修改，是否继续？')) return;
+        if (folder) {
+            if (expandedFolders.has(id)) expandedFolders.delete(id);
+            else expandedFolders.add(id);
+        }
         selectedId = id;
+        editing = false;
+        if (hasDraft()) nodes = structuredClone(published);
+        message('');
         refresh();
+        focusNode(id);
     }
     function startEditing() {
+        if (!selected()) return;
         editing = true;
         message('');
         refresh();
-        if (selected()) source.focus();
+        source.focus();
     }
     function cancelEditing() {
         if (busy || (hasDraft() && !window.confirm('确定放弃尚未保存的修改吗？'))) return;
         editing = false;
         nodes = structuredClone(published);
-        if (!selected()) selectedId = nodes[0]?.id;
         message('');
         refresh();
     }
@@ -400,24 +511,43 @@
         node.blocks = source.value.trim() ? [{type: 'markdown', text: source.value}] : [];
         syncControls();
     }
-    async function saveDirectory() {
-        if (busy || !editing || !directoryDirty()) return;
-        const invalid = nodes.find(node => !node.title.trim());
-        if (invalid) { select(invalid.id); name.focus(); message('目录标题不能为空。', true); return; }
+    async function saveDirectory(nextNodes, {selection = selectedId, revealParent = null, focusId = null,
+        onError = null} = {}) {
+        if (busy) return false;
+        closeDirectoryMenu();
         busy = true;
         syncControls();
         try {
             const snapshot = await request(`${api}/directory`, {
                 method: 'PUT', headers: {...headers, 'Content-Type': 'application/json'},
-                body: JSON.stringify({version, nodes: directory(nodes)})
+                body: JSON.stringify({version, nodes: directory(nextNodes)})
             });
             version = snapshot.version;
             published = snapshot.nodes;
-            if (!selected()) selectedId = nodes[0]?.id;
+            nodes = nextNodes;
+            selectedId = selection;
+            if (!selected()) editing = false;
+            const remaining = new Set(nodes.map(node => node.id));
+            for (const id of expandedFolders) {
+                if (!remaining.has(id)) expandedFolders.delete(id);
+            }
+            let ancestorId = revealParent;
+            while (ancestorId) {
+                expandedFolders.add(ancestorId);
+                ancestorId = findNode(ancestorId)?.parentId;
+            }
             refresh();
-            message('攻略目录已保存。正文内容保持不变。');
-        } catch (error) { message(error.message, true); }
-        finally { busy = false; syncControls(); }
+            focusNode(focusId);
+            message('攻略目录已保存。');
+            return true;
+        } catch (error) {
+            if (onError) onError(error.message);
+            else message(error.message, true);
+            return false;
+        } finally {
+            busy = false;
+            syncControls();
+        }
     }
     async function saveContent() {
         const node = selected();
@@ -440,72 +570,106 @@
         } catch (error) { message(error.message, true); }
         finally { busy = false; syncControls(); }
     }
-    function addNode(parentId) {
+    function openAddDialog(parentId, type) {
         if (busy) return;
+        const parent = parentId ? findNode(parentId) : null;
+        if (parentId && !isFolder(parent)) return;
+        if (type === FOLDER && parent?.parentId) return;
+        pendingAdd = {parentId, type};
+        addName.value = '';
+        addName.placeholder = type === GUIDE ? '输入攻略名称' : '输入目录名称';
+        addError.textContent = '';
+        byId('guide-add-title').textContent = type === GUIDE ? '新增攻略' : '新增目录';
+        byId('guide-add-label').textContent = type === GUIDE ? '攻略名称' : '目录名称';
+        byId('guide-add-parent').textContent = parent ? `上级目录：${parent.title}` : '';
+        byId('guide-add-parent').hidden = !parent;
+        byId('guide-add-confirm').textContent = type === GUIDE ? '确认新增攻略' : '确认新增目录';
+        addDialog.showModal();
+        addName.focus();
+    }
+    function addNode(parentId, type, titleText) {
+        const titleValue = titleText.trim();
+        const parent = parentId ? findNode(parentId) : null;
+        if (busy || !titleValue || parentId && !isFolder(parent)
+                || type === FOLDER && parent?.parentId || type === GUIDE && !parent) return;
         const id = globalThis.crypto.randomUUID?.() || '10000000-1000-4000-8000-100000000000'.replace(/[018]/g,
             digit => (+digit ^ globalThis.crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> +digit / 4).toString(16));
-        nodes.push({id, parentId, title: parentId ? '新子目录' : '新攻略目录', blocks: []});
-        selectedId = id;
-        startEditing();
-        name.select();
+        const node = {id, parentId, title: titleValue, type};
+        if (type === GUIDE) node.blocks = [];
+        const nextNodes = [...nodes, node];
+        addError.textContent = '';
+        const selection = editing ? selectedId : type === GUIDE ? id : parentId || id;
+        return saveDirectory(nextNodes, {
+            selection,
+            revealParent: parentId,
+            onError: error => { addError.textContent = error; }
+        }).then(saved => saved ? id : null);
     }
-    function shift(direction) {
-        const node = selected();
-        if (busy || !node) return;
-        const siblings = nodes.filter(other => other.parentId === node.parentId);
-        const other = siblings[siblings.indexOf(node) + direction];
+    function shiftNode(id, direction) {
+        const node = findNode(id);
+        if (busy || !isFolder(node)) return;
+        const siblings = siblingFolders(node);
+        const index = siblings.indexOf(node);
+        const other = siblings[index + direction];
         if (!other) return;
+        const nextNodes = [...nodes];
         const from = nodes.indexOf(node), to = nodes.indexOf(other);
-        [nodes[from], nodes[to]] = [nodes[to], nodes[from]];
-        renderTree();
-        syncControls();
+        [nextNodes[from], nextNodes[to]] = [nextNodes[to], nextNodes[from]];
+        saveDirectory(nextNodes, {focusId: id});
+    }
+    function removeNode(id) {
+        const node = findNode(id);
+        if (busy || !isFolder(node) || !window.confirm(`确定删除目录「${node.title}」及其所有子目录和攻略？此操作会立即生效。`)) return;
+        const removed = new Set([node.id]);
+        let changed = true;
+        while (changed) {
+            changed = false;
+            for (const candidate of nodes) {
+                if (!removed.has(candidate.id) && removed.has(candidate.parentId)) {
+                    removed.add(candidate.id);
+                    changed = true;
+                }
+            }
+        }
+        const nextNodes = nodes.filter(item => !removed.has(item.id));
+        const selection = removed.has(selectedId) ? null : selectedId;
+        const parentId = node.parentId;
+        saveDirectory(nextNodes, {selection, focusId: parentId || nextNodes.find(item => !item.parentId)?.id || null});
+        removed.forEach(removedId => expandedFolders.delete(removedId));
     }
     if (isAdmin) {
         editToggle.addEventListener('click', () => editing ? cancelEditing() : startEditing());
-        byId('guide-edit-cancel').addEventListener('click', cancelEditing);
-        byId('guide-add-root').addEventListener('click', () => {
-            directoryMenu.hidden = !directoryMenu.hidden;
-            syncControls();
+        addRoot.addEventListener('click', () => openAddDialog(null, FOLDER));
+        byId('guide-add-cancel').addEventListener('click', () => addDialog.close());
+        addDialog.addEventListener('cancel', event => {
+            if (busy) event.preventDefault();
         });
-        byId('guide-add-directory').addEventListener('click', () => addNode(null));
-        document.addEventListener('click', event => {
-            if (!directoryMenu.hidden && !directoryMenu.contains(event.target)
-                && !directoryMenuToggle.contains(event.target)) {
-                directoryMenu.hidden = true;
-                syncControls();
+        addName.addEventListener('input', () => { addError.textContent = ''; });
+        addForm.addEventListener('submit', async event => {
+            event.preventDefault();
+            if (busy) return;
+            const titleText = addName.value.trim();
+            if (!titleText) {
+                addError.textContent = `请输入${pendingAdd?.type === GUIDE ? '攻略' : '目录'}名称。`;
+                addName.focus();
+                return;
+            }
+            if (!pendingAdd) return;
+            const addedId = await addNode(pendingAdd.parentId, pendingAdd.type, titleText);
+            if (addedId) {
+                const addedType = pendingAdd.type;
+                pendingAdd = null;
+                addDialog.close();
+                if (addedType === GUIDE) focusNode(addedId);
             }
         });
-        document.addEventListener('keydown', event => {
-            if (event.key === 'Escape' && !directoryMenu.hidden) {
-                directoryMenu.hidden = true;
-                syncControls();
-                directoryMenuToggle.focus();
-            }
-        });
-        byId('guide-add-child').addEventListener('click', () => {
-            const node = selected();
-            if (node && !node.parentId) addNode(node.id);
-        });
-        byId('guide-up').addEventListener('click', () => shift(-1));
-        byId('guide-down').addEventListener('click', () => shift(1));
-        byId('guide-remove').addEventListener('click', () => {
-            const node = selected();
-            if (busy || !node || !window.confirm(`确定删除「${node.title}」${node.parentId ? '' : '及其子目录（如有）'}？发布后生效。`)) return;
-            nodes = nodes.filter(other => other.id !== node.id && other.parentId !== node.id);
-            selectedId = nodes[0]?.id;
-            refresh();
-        });
-        name.addEventListener('input', () => {
-            selected().title = name.value;
-            renderTree();
-            renderContent();
-            syncControls();
+        document.addEventListener('pointerdown', event => {
+            if (activeMenu && !activeMenu.toggle.parentElement.contains(event.target)) closeDirectoryMenu();
         });
         source.addEventListener('input', recordSource);
         formatButtons.forEach(button => button.addEventListener('click', () => applyFormat(button.dataset.format)));
         previewToggle.addEventListener('click', () => { setPreview(!previewing); syncControls(); });
         saveButton.addEventListener('click', saveContent);
-        byId('guide-save-directory').addEventListener('click', saveDirectory);
         byId('guide-tb-image').addEventListener('click', () => upload.click());
         upload.addEventListener('change', async () => {
             const file = upload.files[0];
@@ -529,9 +693,13 @@
             finally { busy = false; syncControls(); source.focus(); }
         });
         document.addEventListener('keydown', event => {
-            if (editing && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+            if (event.key === 'Escape' && activeMenu && !addDialog.open) {
                 event.preventDefault();
-                contentDirty(selected()) ? saveContent() : saveDirectory();
+                closeDirectoryMenu(activeMenu.toggle.parentElement.contains(document.activeElement));
+            }
+            if (editing && !addDialog.open && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+                event.preventDefault();
+                saveContent();
             }
         });
         window.addEventListener('beforeunload', event => {

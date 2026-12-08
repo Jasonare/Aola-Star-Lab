@@ -11,6 +11,7 @@
             <div class="alert" th:if="${param.logout}">你已安全退出。</div>
             <div class="alert" th:if="${param.changed}">账号信息已更新，请重新登录。</div>
             <form th:action="@{/login}" method="post" id="login-form">
+                <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
                 <fieldset class="role-picker">
                     <legend>登录身份</legend>
                     <label class="role-option"><input type="radio" name="role" value="PERSONAL" checked><span><strong>个人用户</strong><small>浏览内容、发布和互动</small></span></label>

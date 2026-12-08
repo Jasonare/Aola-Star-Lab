@@ -12,7 +12,15 @@
             <section class="recommended-feed" aria-label="帖子列表">
                 <div id="feed-cards" th:fragment="feedCards" th:attr="data-cursor=${nextCursor},data-has-more=${feedHasMore}">
                     <article class="feed-card" th:each="p : ${feedPosts}">
-                        <div class="feed-source"><span class="feed-group-mark" aria-hidden="true">✦</span><span><strong th:text="${p.group.name}"></strong><small th:text="|本群 ${feedGroupCounts[p.id]} 篇帖子|"></small></span></div>
+                        <div class="feed-source">
+                            <img class="feed-group-mark" th:if="${p.group.avatarKey != null}"
+                                 th:src="@{/groups/{id}/avatar(id=${p.group.id})}" alt="" loading="lazy" decoding="async">
+                            <span class="feed-group-mark" th:unless="${p.group.avatarKey != null}" aria-hidden="true">✦</span>
+                            <span>
+                                <strong th:text="${p.group.name}"></strong>
+                                <small th:text="|本群 ${feedGroupCounts[p.id]} 篇帖子|"></small>
+                            </span>
+                        </div>
                         <a class="feed-card-main" th:href="@{/posts/{id}(id=${p.id})}">
                             <h2 th:text="${p.title}"></h2><p class="feed-summary" th:text="${feedSummaries[p.id]}"></p>
                             <img class="feed-image" th:if="${!#lists.isEmpty(p.imageKeys)}" th:src="@{/posts/{id}/images/0(id=${p.id})}" alt="帖子首张图片" loading="lazy" decoding="async">
