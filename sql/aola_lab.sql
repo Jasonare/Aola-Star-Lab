@@ -68,7 +68,7 @@ CREATE TABLE `friendship` (
 CREATE TABLE `posts` (
     `id` BIGINT NOT NULL AUTO_INCREMENT,
     `author_id` BIGINT NOT NULL,
-    `kind` ENUM('BLOG', 'VIDEO') NOT NULL,
+    `kind` ENUM('BLOG', 'VIDEO', 'DISCUSSION') NOT NULL,
     `title` VARCHAR(150) NOT NULL,
     `body` VARCHAR(10000),
     `visibility` ENUM('FRIENDS', 'PRIVATE', 'PUBLIC') NOT NULL,

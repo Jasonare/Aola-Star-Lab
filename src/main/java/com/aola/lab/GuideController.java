@@ -58,11 +58,17 @@ public class GuideController {
     record ImageMetadata(String fileKey, String mimeType) {}
 
     @GetMapping("/guides")
-    public String page(Authentication auth, Model model) {
+    public String page(Authentication auth, Model model, HttpSession session) {
         User currentUser = auth == null || !auth.isAuthenticated() || auth.getName().equals("anonymousUser")
                 ? null : service.user(auth.getName());
         model.addAttribute("currentUser", currentUser);
-        model.addAttribute("allGroups", groups.findAll());
+        var allGroups = groups.findAll();
+        Long groupId = session == null ? null : (Long) session.getAttribute("currentGroupId");
+        model.addAttribute("allGroups", allGroups);
+        model.addAttribute("currentGroup", allGroups.stream()
+                .filter(group -> group.getId().equals(groupId))
+                .findFirst()
+                .orElse(allGroups.isEmpty() ? null : allGroups.get(0)));
         return "guides";
     }
 
@@ -161,13 +167,17 @@ public class GuideController {
     private void validateBlock(JsonNode block, Set<String> imageIds) {
         if (!block.isObject() || !block.has("type") || !block.get("type").isTextual()) throw badRequest("攻略内容格式无效");
         String type = block.get("type").textValue();
-        if (!Set.of("paragraph", "heading", "note", "image", "code").contains(type)) throw badRequest("攻略内容类型无效");
-        if (type.equals("image")) {
-            validateImageBlock(block, imageIds);
-        } else if (type.equals("code")) {
-            validateCodeBlock(block);
-        } else {
-            validateTextBlock(block);
+        switch (type) {
+            case "image" -> validateImageBlock(block, imageIds);
+            case "code" -> validateCodeBlock(block);
+            case "paragraph", "heading", "note" -> validateTextBlock(block);
+            case "markdown" -> {
+                JsonNode text = block.get("text");
+                if (block.size() != 2 || text == null || !text.isTextual() || text.textValue().length() > 200000) {
+                    throw badRequest("攻略 Markdown 格式无效或内容超过 200000 字符");
+                }
+            }
+            default -> throw badRequest("攻略内容类型无效");
         }
     }
 

@@ -15,7 +15,8 @@
     </div>
     <main id="chronicle">
         <header>
-            <h1><img th:src="@{/chronicle/assets/title-source.png}" alt="奥拉星怀旧编年史"></h1>
+            <span class="guide-hero-icon" aria-hidden="true">✧</span>
+            <h1>奥拉星怀旧编年史</h1>
             <p>✧　拖动奥拉之辉，穿梭星际回忆　✧</p>
             <button th:if="${canEdit}" id="open-editor" class="gold-button" type="button" disabled>✎ 编辑编年史</button>
             <p id="load-status" role="status">正在加载共享编年史…</p>

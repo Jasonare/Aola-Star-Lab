@@ -55,15 +55,45 @@ public class Repositories {
 
         List<Post> findAllByOrderByUpdatedAtDesc();
 
-        @Query("select p from Post p where (:gid is null and p.group is null) or p.group.id = :gid order by p.updatedAt desc")
-        List<Post> findByGroupOrderByUpdatedAtDesc(@Param("gid") Long groupId);
+        String DISCUSSION_FILTER = " where p.kind = :kind and p.group is not null"
+                + " and p.review = com.aola.lab.Model.Review.APPROVED"
+                + " and p.visibility = com.aola.lab.Model.Visibility.PUBLIC";
+        String REPLY_TIME = "coalesce((select max(c.createdAt) from Comment c where c.post = p), p.createdAt)";
 
-        List<Post> findByUpdatedAtGreaterThanEqualAndUpdatedAtLessThanOrderByUpdatedAtDesc(
-                LocalDateTime from, LocalDateTime until);
+        interface DiscussionEntry {
+            Post getPost();
+            LocalDateTime getActivity();
+        }
 
-        List<Post> findByUpdatedAtGreaterThanEqualOrderByUpdatedAtDesc(LocalDateTime from);
+        @Query("select p as post, " + REPLY_TIME + " as activity from Post p" + DISCUSSION_FILTER
+                + " and (:before is null or " + REPLY_TIME + " < :before or (" + REPLY_TIME
+                + " = :before and p.id < :beforeId)) order by activity desc, p.id desc")
+        List<DiscussionEntry> findDiscussionFeed(@Param("kind") Kind kind, @Param("before") LocalDateTime before,
+                @Param("beforeId") Long beforeId, org.springframework.data.domain.Pageable limit);
 
-        List<Post> findByUpdatedAtLessThanOrderByUpdatedAtDesc(LocalDateTime until);
+        @Query("select count(p) from Post p" + DISCUSSION_FILTER + " and p.group.id = :groupId")
+        long countPublicDiscussions(@Param("kind") Kind kind, @Param("groupId") Long groupId);
+
+        String LIBRARY_FILTER = " from Post p where p.kind <> com.aola.lab.Model.Kind.DISCUSSION"
+                + " and ((:gid is null and p.group is null) or p.group.id = :gid)"
+                + " and (:kind is null or p.kind = :kind)"
+                + " and (:from is null or p.updatedAt >= :from) and (:until is null or p.updatedAt < :until)"
+                + " and (:tag is null or exists (select t.id from p.tags t where t.id = :tag))"
+                + " and (:term = '' or locate(:term, lower(p.title)) > 0 or locate(:term, lower(p.body)) > 0)"
+                + " and (:admin = true or p.author.id = :viewer or"
+                + " (p.review = com.aola.lab.Model.Review.APPROVED and (p.visibility = com.aola.lab.Model.Visibility.PUBLIC"
+                + " or (p.visibility = com.aola.lab.Model.Visibility.FRIENDS and exists (select f.id from Friendship f"
+                + " where f.status = com.aola.lab.Model.FriendshipStatus.ACCEPTED and"
+                + " ((f.lowUser.id = :viewer and f.highUser = p.author) or (f.highUser.id = :viewer and f.lowUser = p.author)))))))";
+
+        @Query(value = "select p" + LIBRARY_FILTER
+                + " order by case when :sort = 'likes' then (select count(l) from PostLike l where l.post = p)"
+                + " when :sort = 'views' then p.viewCount else 0 end desc, p.updatedAt desc, p.id desc",
+                countQuery = "select count(p)" + LIBRARY_FILTER)
+        org.springframework.data.domain.Page<Post> findLibraryPage(@Param("gid") Long groupId,
+                @Param("kind") Kind kind, @Param("from") LocalDateTime from, @Param("until") LocalDateTime until,
+                @Param("tag") Long tag, @Param("term") String term, @Param("admin") boolean admin,
+                @Param("viewer") Long viewer, @Param("sort") String sort, org.springframework.data.domain.Pageable pageable);
 
         List<Post> findByAuthorAndKindOrderByUpdatedAtDesc(User user, Kind kind);
 

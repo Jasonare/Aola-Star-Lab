@@ -5,7 +5,7 @@
         <nav th:replace="~{layout :: nav}"></nav>
         <main>
             <div class="page-heading"><div><p class="eyebrow">内容库</p><h1 th:text="${sectionTitle}">内容库</h1><p class="muted">发现实验记录、攻略和视频内容。</p></div><div class="actions"><a class="btn" th:href="@{/posts/new(kind=${selectedKind != null ? selectedKind : 'BLOG'})}" th:text="${selectedKind != null and selectedKind.name() == 'VIDEO' ? '发布视频' : '发布文章'}">发布文章</a></div></div>
-            <form class="filter-bar" th:action="@{/posts}" method="get">
+            <form class="filter-bar" th:action="@{/posts}" method="get" id="content-filter">
                 <label>搜索<input name="q" th:value="${query}" placeholder="输入标题或关键词"></label>
                 <label>标签<select name="tag"><option value="">全部标签</option><option th:each="tag : ${tags}" th:value="${tag.id}" th:text="${tag.name}" th:selected="${selectedTag == tag.id}"></option></select></label>
                 <input type="hidden" name="kind" th:if="${selectedKind != null}" th:value="${selectedKind.name()}">
@@ -14,6 +14,8 @@
                 <label>排序方式<select name="sort"><option value="time" th:selected="${selectedSort == 'time'}">更新时间倒序</option><option value="likes" th:selected="${selectedSort == 'likes'}">点赞数倒序</option><option value="views" th:selected="${selectedSort == 'views'}">浏览量倒序</option></select></label>
                 <button><i class="fa fa-search" aria-hidden="true"></i> 搜索内容</button>
             </form>
+            <p class="success-banner" role="status" th:if="${param.published}">内容已提交审核。</p>
+            <p class="error" role="status" th:if="${param.coverWarning}">视频封面生成失败，可编辑视频补充封面。</p>
             <section class="list-panel">
                 <div class="section-header"><h2>最新内容</h2><span class="muted" th:text="${#lists.size(posts)} + ' 条结果'"></span></div>
                 <div class="video-grid" th:if="${selectedKind != null and selectedKind.name() == 'VIDEO'}">
@@ -46,6 +48,18 @@
                             <div class="tag-line"><span class="tag" th:each="tag : ${p.tags}" th:text="${tag.name}"></span></div>
                         </div>
                     </article>
+                </div>
+                <div class="pagination-controls" th:if="${totalPages > 0}">
+                    <label>每页显示<select name="perPage" form="pagination-form" onchange="this.form.submit()"><option th:each="size : ${pageSizes}" th:value="${size}" th:text="|${size} 条|" th:selected="${pageSize == size}"></option></select></label>
+                    <span class="muted" th:text="|第 ${pageNumber} / ${totalPages} 页，共 ${totalResults} 条|"></span>
+                    <form id="pagination-form" class="pagination-form" th:action="@{/posts}" method="get">
+                        <input type="hidden" name="q" th:value="${query}"><input type="hidden" name="tag" th:value="${selectedTag}">
+                        <input type="hidden" name="kind" th:value="${selectedKind}"><input type="hidden" name="sort" th:value="${selectedSort}">
+                        <input type="hidden" name="from" th:value="${fromDate}"><input type="hidden" name="until" th:value="${untilDate}">
+                        <button type="submit" class="secondary">应用每页数量</button>
+                        <button name="page" th:value="${pageNumber - 1}" th:disabled="${pageNumber <= 1}">上一页</button>
+                        <button name="page" th:value="${pageNumber + 1}" th:disabled="${pageNumber >= totalPages}">下一页</button>
+                    </form>
                 </div>
                 <div class="empty" th:if="${#lists.isEmpty(posts)}">没有符合条件的内容，换个关键词试试。</div>
             </section>

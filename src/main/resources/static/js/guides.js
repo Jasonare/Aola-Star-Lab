@@ -1,744 +1,515 @@
 (() => {
-    const page = document.getElementById('guide-page');
+    const byId = id => document.getElementById(id);
+    const page = byId('guide-page');
     if (!page) return;
 
-    /* ---- state ---- */
-    const apiUrl = page.dataset.api;
-    const imageBase = page.dataset.images;
-    const isAdmin = page.dataset.admin === 'true';
-    const csrfHeader = page.dataset.header || 'X-CSRF-TOKEN';
-    const csrf = { [csrfHeader]: page.dataset.csrf || '' };
+    const {api, images, admin, header, csrf} = page.dataset;
+    const isAdmin = admin === 'true';
+    const headers = {[header || 'X-CSRF-TOKEN']: csrf || ''};
+    const tree = byId('guide-tree');
+    const title = byId('guide-title');
+    const content = byId('guide-content');
+    const status = byId('guide-status');
+    const editor = byId('guide-editor');
+    const source = byId('guide-markdown');
+    const preview = byId('guide-preview');
+    const previewToggle = byId('guide-preview-toggle');
+    const editToggle = byId('guide-edit-toggle');
+    const upload = byId('guide-upload');
+    const saveButton = byId('guide-save');
+    const formatButtons = [...document.querySelectorAll('[data-format]')];
+    const name = byId('guide-name');
+    const maxLength = 200000;
+    let version = 0, published = [], nodes = [], selectedId;
+    let editing = false, dirty = false, busy = false, previewing = false;
 
-    const nodes = [];
-    let version = 0;
-    let selectedId = null;
-    let editing = false;
-    let dirty = false;
-    let uploading = false;
-    let saving = false;
-    let pendingAfterBlock = null;   // block object to insert image after
-    let pendingImageNodeId = null;
-
-    /* ---- DOM refs ---- */
-    const tree = document.getElementById('guide-tree');
-    const title = document.getElementById('guide-title');
-    const contentArea = document.getElementById('guide-content');
-    const editorArea = document.getElementById('guide-editor');
-    const blocksContainer = document.getElementById('guide-blocks');
-    const statusEl = document.getElementById('guide-status');
-    const toolbar = document.getElementById('guide-toolbar');
-    const editToggle = document.getElementById('guide-edit-toggle');
-    const nameInput = document.getElementById('guide-name');
-    const uploadInput = document.getElementById('guide-upload');
-    const sidebarAdmin = document.getElementById('guide-sidebar-admin');
-    const nodeActions = document.getElementById('guide-node-actions');
-
-    /* ---- util ---- */
-    const request = async (url, options = {}) => {
-        const response = await fetch(url, { credentials: 'same-origin', ...options });
+    const selected = () => nodes.find(node => node.id === selectedId);
+    const el = (tag, text, className) => {
+        const element = document.createElement(tag);
+        if (text != null) element.textContent = text;
+        if (className) element.className = className;
+        return element;
+    };
+    const icon = (key, className = '') => {
+        const element = el('i', null, `fa fa-${key} ${className}`);
+        element.setAttribute('aria-hidden', 'true');
+        return element;
+    };
+    const guidesIcons = [
+        [/入门|新手/, 'book'], [/PVE/i, 'pencil'], [/推荐/, 'star-o'], [/体系/, 'shield'],
+        [/缔约/, 'pencil'], [/辅助/, 'magic'], [/资源/, 'link'], [/挑战/, 'bullseye'], [/问题/, 'question-circle-o']
+    ];
+    const iconFor = label => guidesIcons.find(([pattern]) => pattern.test(label))?.[1] || 'file-text-o';
+    function message(text, error = false) {
+        status.textContent = text;
+        status.hidden = !text;
+        status.classList.toggle('is-error', error);
+    }
+    async function request(url, options) {
+        const response = await fetch(url, {credentials: 'same-origin', ...options});
+        if (response.redirected) throw new Error('登录状态已过期，请重新登录。');
         if (!response.ok) {
-            if (response.status === 409) throw new Error('内容已被其他管理员更新，请刷新页面后重试。');
+            if (response.status === 409) throw new Error('攻略已被其他管理员更新，请备份草稿后刷新页面。');
             const body = await response.json().catch(() => ({}));
             throw new Error(body.message || `请求失败（${response.status}）`);
         }
-        return response.status === 204 ? null : response.json();
-    };
-    const showStatus = (msg, error = false) => {
-        statusEl.textContent = msg;
-        statusEl.hidden = !msg;
-        statusEl.classList.toggle('is-error', error);
-    };
-    const selectedNode = () => nodes.find(n => n.id === selectedId) || null;
-    const randomId = () => {
-        if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
-        const bytes = crypto.getRandomValues(new Uint8Array(16));
-        bytes[6] = (bytes[6] & 15) | 64; bytes[8] = (bytes[8] & 63) | 128;
-        const hex = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
-        return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
-    };
-    const boldClass = (block) => {
-        const set = new Set();
-        (block.boldRanges || []).forEach(([s, e]) => { for (let i = s; i < e; i++) set.add(i); });
-        return (i) => set.has(i) ? 'bold' : '';
-    };
-
-    window.addEventListener('beforeunload', e => {
-        if (!editing || !dirty) return;
-        e.preventDefault(); e.returnValue = '';
-    });
-
-    /* ---- Tree ---- */
+        return response.json();
+    }
     function renderTree() {
-        tree.replaceChildren();
-        const list = document.createElement('ul');
-        list.className = 'guide-tree-list';
-        nodes.filter(n => !n.parentId).forEach(root => {
-            const item = document.createElement('li');
-            const btn = document.createElement('button');
-            btn.type = 'button';
-            btn.className = 'guide-tree-button';
-            btn.textContent = root.title;
-            btn.setAttribute('aria-current', root.id === selectedId ? 'page' : 'false');
-            btn.addEventListener('click', () => selectNode(root.id));
-            item.append(btn);
-            const children = nodes.filter(n => n.parentId === root.id);
+        const list = el('ul', null, 'guide-tree-list');
+        function item(node) {
+            const row = el('li');
+            const button = el('button', null, 'guide-tree-button');
+            button.type = 'button';
+            if (node.id === selectedId) button.setAttribute('aria-current', 'page');
+            button.append(icon(iconFor(node.title)), el('span', node.title || '未命名目录'), icon('angle-right', 'guide-tree-arrow'));
+            button.addEventListener('click', () => select(node.id));
+            row.append(button);
+            return row;
+        }
+        for (const root of nodes.filter(node => !node.parentId)) {
+            const rootItem = item(root);
+            const children = nodes.filter(node => node.parentId === root.id);
             if (children.length) {
-                const childList = document.createElement('ul');
-                childList.className = 'guide-tree-children';
-                children.forEach(ch => {
-                    const li = document.createElement('li');
-                    const cb = document.createElement('button');
-                    cb.type = 'button';
-                    cb.className = 'guide-tree-button';
-                    cb.textContent = ch.title;
-                    cb.setAttribute('aria-current', ch.id === selectedId ? 'page' : 'false');
-                    cb.addEventListener('click', () => selectNode(ch.id));
-                    li.append(cb);
-                    childList.append(li);
-                });
-                item.append(childList);
+                const childList = el('ul', null, 'guide-tree-children');
+                children.forEach(child => childList.append(item(child)));
+                rootItem.append(childList);
             }
-            list.append(item);
-        });
-        tree.append(list);
-        if (isAdmin && !nodes.length) {
-            const p = document.createElement('p');
-            p.className = 'guide-empty';
-            p.textContent = '还没有攻略目录，请新增一级目录。';
-            tree.append(p);
+            list.append(rootItem);
         }
-        refreshSidebarAdmin();
+        tree.replaceChildren(list);
+        if (!list.childElementCount) tree.append(el('p', '暂无攻略目录', 'guide-empty'));
     }
 
-    function refreshSidebarAdmin() {
-        if (!isAdmin) return;
-        const node = selectedNode();
-        nodeActions.hidden = !node;
-        document.getElementById('guide-add-child').disabled = !selectedId || !!(node && node.parentId);
-        if (node) nameInput.value = node.title;
+    // Render only known Markdown constructs as DOM nodes. Do not interpret raw HTML.
+    const imageRef = /^(?:guides\/images\/|\/(?:[^/]+\/)*guides\/images\/)([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/;
+    const inlinePattern = /\\([\\`*_{}\[\]()#+\-.!>|~"])|(`+)([^`]+?)\2(?!`)|(!?)\[((?:\\.|[^\]\\])*)\]\(([^\s()]+)(?: "((?:\\.|[^"\\])*)")?\)(?:\{width=(\d{2,3})%\})?|\*\*([^*\n]+)\*\*|__([^_\n]+)__|\*([^*\n]+)\*|_([^_\n]+)_|~~([^~\n]+)~~/g;
+    const unescape = text => text.replace(/\\([\\`*_{}\[\]()#+\-.!>|~"])/g, '$1');
+    function safeUrl(value, image) {
+        const local = image && value.match(imageRef);
+        if (local) return images + local[1];
+        try {
+            const url = new URL(value, window.location.href);
+            return ['http:', 'https:'].includes(url.protocol) ? url.href : null;
+        } catch { return null; }
     }
-
-    /* ---- Content rendering (reading mode) ---- */
-    function renderContent(node) {
-        contentArea.replaceChildren();
-        if (!node) {
-            title.textContent = '攻略专区';
-            const p = document.createElement('p');
-            p.className = 'guide-empty';
-            p.textContent = isAdmin ? '从左侧选择目录开始编写攻略。' : '攻略内容正在整理中，敬请期待。';
-            contentArea.append(p);
-            return;
+    function appendInline(parent, text, depth = 0) {
+        if (depth > 4) { parent.append(unescape(text)); return; }
+        let index = 0;
+        for (const match of text.matchAll(inlinePattern)) {
+            const [original, escaped, ticks, code, bang, label, target, caption, width,
+                bold, boldAlt, italic, italicAlt, strike] = match;
+            parent.append(unescape(text.slice(index, match.index)));
+            index = match.index + original.length;
+            if (escaped) { parent.append(escaped); continue; }
+            if (ticks) { parent.append(el('code', code)); continue; }
+            if (target) {
+                const url = safeUrl(target, bang);
+                if (!url) { parent.append(original); continue; }
+                if (bang) {
+                    const img = el('img');
+                    img.src = url;
+                    img.alt = unescape(label);
+                    img.loading = 'lazy';
+                    if (caption) img.title = unescape(caption);
+                    if (width) img.style.width = `${Math.max(15, Math.min(100, +width))}%`;
+                    parent.append(img);
+                } else {
+                    const link = el('a');
+                    link.href = url;
+                    if (caption) link.title = unescape(caption);
+                    appendInline(link, label, depth + 1);
+                    parent.append(link);
+                }
+                continue;
+            }
+            const styled = el(bold || boldAlt ? 'strong' : strike ? 'del' : 'em');
+            appendInline(styled, bold || boldAlt || strike || italic || italicAlt, depth + 1);
+            parent.append(styled);
         }
-        title.textContent = node.title;
-        if (!node.blocks.length) {
-            const p = document.createElement('p');
-            p.className = 'guide-empty';
-            p.textContent = isAdmin ? '点击"编辑"按钮添加攻略内容。' : '该攻略暂时没有正文。';
-            contentArea.append(p);
-            return;
-        }
-        node.blocks.forEach(block => contentArea.append(renderBlockRead(block)));
+        parent.append(unescape(text.slice(index)));
     }
-
-    function renderBlockRead(block) {
-        if (block.type === 'image') return renderImageRead(block);
-        if (block.type === 'code') return renderCodeRead(block);
-        return renderTextRead(block);
-    }
-
-    function renderImageRead(block) {
-        const fig = document.createElement('figure');
-        fig.className = 'guide-content-figure';
-        const img = document.createElement('img');
-        img.src = imageBase + encodeURIComponent(block.imageId);
-        img.alt = block.alt || '';
-        img.style.width = `${Math.min(100, Math.max(15, Number(block.width) || 100))}%`;
-        img.loading = 'lazy';
-        fig.append(img);
-        if (block.caption) {
-            const cap = document.createElement('figcaption');
-            cap.textContent = block.caption;
-            fig.append(cap);
-        }
-        return fig;
-    }
-
-    function renderCodeRead(block) {
-        const wrap = document.createElement('div');
-        wrap.className = 'guide-content-code';
-        const hdr = document.createElement('div');
-        hdr.className = 'guide-content-code-header';
-        hdr.innerHTML = `<span>${escapeHtml(block.language || 'code')}</span>`;
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'guide-bt-btn';
-        btn.textContent = '复制';
-        btn.addEventListener('click', () => {
-            navigator.clipboard.writeText(block.text).then(() => { btn.textContent = '已复制'; setTimeout(() => { btn.textContent = '复制'; }, 1500); });
-        });
-        hdr.append(btn);
-        wrap.append(hdr);
-        const pre = document.createElement('pre');
-        pre.textContent = block.text || '';
-        wrap.append(pre);
-        return wrap;
-    }
-
-    function renderTextRead(block) {
-        const el = block.type === 'heading' ? document.createElement('h2')
-            : block.type === 'note' ? document.createElement('div') : document.createElement('p');
-        if (block.type === 'heading') el.className = 'guide-content-heading';
-        else if (block.type === 'note') el.className = 'guide-content-note';
-        else el.className = 'guide-content-para';
-
-        const fs = block.fontSize || 'normal';
-        if (fs !== 'normal') el.classList.add('fs-' + fs);
-
-        if (block.boldRanges && block.boldRanges.length) {
-            renderBoldText(el, block.text || '', block.boldRanges);
-        } else {
-            el.textContent = block.text || '';
-        }
-        return el;
-    }
-
-    function renderBoldText(parent, text, ranges) {
-        // Merge overlapping ranges
-        const merged = [];
-        const sorted = [...ranges].sort((a, b) => a[0] - b[0]);
-        for (const [s, e] of sorted) {
-            if (merged.length && merged[merged.length - 1][1] >= s) {
-                merged[merged.length - 1][1] = Math.max(merged[merged.length - 1][1], e);
+    const heading = /^ {0,3}(#{1,6})\s+(.+)$/;
+    const listItem = /^ {0,3}([-+*]|\d+[.)])\s+(.+)$/;
+    const quote = /^ {0,3}> ?(.*)$/;
+    const fence = /^ {0,3}(`{3,}|~{3,})\s*(.*?)\s*$/;
+    const rule = /^ {0,3}(-{3,}|\*{3,}|_{3,})\s*$/;
+    function renderMarkdown(markdown, parent, depth = 0) {
+        const lines = markdown.replace(/\r\n?/g, '\n').split('\n');
+        for (let i = 0; i < lines.length;) {
+            const line = lines[i++];
+            if (!line.trim()) continue;
+            const section = line.match(heading);
+            const marker = line.match(fence);
+            const item = line.match(listItem);
+            if (marker) {
+                const [ , delimiter, language] = marker;
+                const code = [];
+                while (i < lines.length) {
+                    const end = lines[i].match(fence);
+                    if (end && end[1][0] === delimiter[0] && end[1].length >= delimiter.length && !end[2]) { i++; break; }
+                    code.push(lines[i++]);
+                }
+                parent.append(codeBlock(code.join('\n'), language));
+            } else if (section) {
+                const h = el(`h${Math.min(section[1].length + 2, 6)}`);
+                appendInline(h, section[2].replace(/\s+#+\s*$/, ''));
+                parent.append(h);
+            } else if (rule.test(line)) parent.append(el('hr'));
+            else if (depth < 6 && quote.test(line)) {
+                const linesInQuote = [line.match(quote)[1]];
+                while (i < lines.length && quote.test(lines[i])) linesInQuote.push(lines[i++].match(quote)[1]);
+                const box = el('blockquote');
+                renderMarkdown(linesInQuote.join('\n'), box, depth + 1);
+                parent.append(box);
+            } else if (item) {
+                const ordered = /^\d/.test(item[1]);
+                const list = el(ordered ? 'ol' : 'ul');
+                if (ordered) list.start = parseInt(item[1], 10);
+                let current = item;
+                while (current) {
+                    const li = el('li');
+                    appendInline(li, current[2]);
+                    list.append(li);
+                    current = lines[i]?.match(listItem);
+                    if (!current || ordered !== /^\d/.test(current[1])) break;
+                    i++;
+                }
+                parent.append(list);
             } else {
-                merged.push([s, e]);
+                const p = el('p');
+                appendInline(p, line.trim());
+                while (lines[i]?.trim() && ![heading, fence, rule, quote, listItem].some(pattern => pattern.test(lines[i]))) {
+                    p.append(el('br'));
+                    appendInline(p, lines[i++].trim());
+                }
+                const picture = p.firstElementChild;
+                if (picture?.tagName === 'IMG' && p.childElementCount === 1 && !p.textContent.trim() && picture.title) {
+                    const figure = el('figure');
+                    figure.append(picture, el('figcaption', picture.title));
+                    parent.append(figure);
+                } else parent.append(p);
             }
         }
-        let pos = 0;
-        for (const [s, e] of merged) {
-            if (s > pos) parent.append(document.createTextNode(text.slice(pos, s)));
-            const strong = document.createElement('strong');
-            strong.textContent = text.slice(s, e);
-            parent.append(strong);
-            pos = e;
-        }
-        if (pos < text.length) parent.append(document.createTextNode(text.slice(pos)));
     }
-
-    function escapeHtml(str) {
-        const map = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' };
-        return str.replace(/[&<>"]/g, c => map[c]);
-    }
-
-    /* ---- Edit mode ---- */
-    function enterEditMode() {
-        editing = true;
-        editToggle.classList.add('is-editing');
-        editToggle.querySelector('span').textContent = '退出编辑';
-        toolbar.hidden = false;
-        contentArea.hidden = true;
-        editorArea.hidden = false;
-        renderEditor();
-    }
-
-    function exitEditMode(silent = false) {
-        if (dirty && !silent) {
-            if (!window.confirm('有未保存的修改，确定退出编辑吗？')) return;
-        }
-        editing = false; dirty = false;
-        editToggle.classList.remove('is-editing');
-        editToggle.querySelector('span').textContent = '编辑';
-        toolbar.hidden = true;
-        contentArea.hidden = false;
-        editorArea.hidden = true;
-        showStatus('');
-        renderContent(selectedNode());
-    }
-
-    function renderEditor() {
-        if (!editing) return;
-        const node = selectedNode();
-        blocksContainer.replaceChildren();
-        if (!node) { blocksContainer.innerHTML = '<p class="guide-empty">请先选择或新增一个目录。</p>'; return; }
-        if (!node.blocks.length) {
-            const insert = createInsertBetween(null);
-            blocksContainer.append(insert);
-        }
-        node.blocks.forEach((block, idx) => {
-            blocksContainer.append(createBlockCard(block, idx));
-            const insert = createInsertBetween(block);
-            blocksContainer.append(insert);
+    function codeBlock(text, language) {
+        const wrap = el('div', null, 'guide-content-code');
+        const bar = el('div', null, 'guide-content-code-header');
+        const copy = el('button', '复制');
+        copy.type = 'button';
+        copy.addEventListener('click', async () => {
+            try { await navigator.clipboard.writeText(text); copy.textContent = '已复制'; }
+            catch { copy.textContent = '复制失败'; }
         });
-    }
-
-    function createInsertBetween(afterBlock) {
-        const wrap = document.createElement('div');
-        wrap.className = 'guide-block-insert';
-        const types = [
-            ['heading', '标题'], ['paragraph', '段落'], ['note', '提示框'], ['image', '图片'], ['code', '代码块']
-        ];
-        types.forEach(([type, label]) => {
-            const btn = document.createElement('button');
-            btn.type = 'button';
-            btn.textContent = '+ ' + label;
-            btn.addEventListener('click', () => insertBlock(type, afterBlock));
-            wrap.append(btn);
-        });
+        const pre = el('pre');
+        pre.append(el('code', text));
+        bar.append(el('span', language || '代码'), copy);
+        wrap.append(bar, pre);
         return wrap;
     }
-
-    function createBlockCard(block, index) {
-        const card = document.createElement('div');
-        card.className = 'guide-block-card';
-        card.dataset.index = String(index);
-
-        // mini toolbar
-        const miniBar = document.createElement('div');
-        miniBar.className = 'guide-block-toolbar';
-        const lbl = document.createElement('span');
-        lbl.className = 'guide-block-toolbar-label';
-        lbl.textContent = { heading: '标题', paragraph: '段落', note: '提示框', image: '图片', code: '代码' }[block.type] || '段落';
-        miniBar.append(lbl);
-
-        if (block.type === 'paragraph' || block.type === 'heading' || block.type === 'note') {
-            // bold toggle
-            const boldBtn = document.createElement('button');
-            boldBtn.type = 'button';
-            boldBtn.className = 'guide-bt-btn';
-            boldBtn.innerHTML = '<strong>B</strong>';
-            boldBtn.title = '加粗选中文字';
-            boldBtn.addEventListener('click', () => toggleBoldInBlock(card, block));
-            miniBar.append(boldBtn);
-            // font size
-            const fsSelect = document.createElement('select');
-            fsSelect.className = 'guide-tb-select';
-            fsSelect.style.cssText = 'min-height:1.75rem;font-size:.75rem;';
-            ['small', 'normal', 'large'].forEach(s => {
-                const opt = document.createElement('option');
-                opt.value = s;
-                opt.textContent = { small: '小号', normal: '标准', large: '大号' }[s];
-                if ((block.fontSize || 'normal') === s) opt.selected = true;
-                fsSelect.append(opt);
-            });
-            fsSelect.addEventListener('change', () => { block.fontSize = fsSelect.value; dirty = true; });
-            miniBar.append(fsSelect);
+    function spans(block) {
+        const text = block.text || '';
+        const ranges = [...(block.boldRanges || [])].sort((a, b) => a[0] - b[0]);
+        const merged = [];
+        for (const [start, end] of ranges) {
+            const last = merged.at(-1);
+            if (last && start <= last[1]) last[1] = Math.max(last[1], end);
+            else merged.push([start, end]);
         }
-
-        // spacer + move/delete
-        const spacer = document.createElement('span');
-        spacer.className = 'guide-bt-spacer';
-        miniBar.append(spacer);
-
-        const moveUp = document.createElement('button');
-        moveUp.type = 'button'; moveUp.className = 'guide-bt-btn'; moveUp.textContent = '↑';
-        moveUp.disabled = index === 0;
-        moveUp.title = '上移';
-        moveUp.addEventListener('click', () => moveBlock(index, -1));
-        miniBar.append(moveUp);
-
-        const moveDown = document.createElement('button');
-        moveDown.type = 'button'; moveDown.className = 'guide-bt-btn'; moveDown.textContent = '↓';
-        moveDown.disabled = index === selectedNode().blocks.length - 1;
-        moveDown.title = '下移';
-        moveDown.addEventListener('click', () => moveBlock(index, 1));
-        miniBar.append(moveDown);
-
-        const del = document.createElement('button');
-        del.type = 'button'; del.className = 'guide-bt-btn guide-bt-danger'; del.textContent = '×';
-        del.title = '删除';
-        del.addEventListener('click', () => {
-            selectedNode().blocks.splice(index, 1); dirty = true; renderEditor();
-        });
-        miniBar.append(del);
-
-        card.append(miniBar);
-
-        // body
-        const body = document.createElement('div');
-        body.className = 'guide-block-body';
-        if (block.type === 'image') {
-            fillImageBlockBody(body, block);
-        } else if (block.type === 'code') {
-            fillCodeBlockBody(body, block);
-        } else {
-            fillTextBlockBody(body, block);
+        let cursor = 0;
+        const segments = [];
+        for (const [start, end] of merged) {
+            segments.push([text.slice(cursor, start), false], [text.slice(start, end), true]);
+            cursor = end;
         }
-        card.append(body);
-        return card;
+        segments.push([text.slice(cursor), false]);
+        return segments;
     }
-
-    function fillTextBlockBody(body, block) {
-        const ta = document.createElement('textarea');
-        ta.className = 'guide-block-textarea';
-        ta.value = block.text || '';
-        const fs = block.fontSize || 'normal';
-        if (fs !== 'normal') ta.classList.add('fs-' + fs);
-        ta.placeholder = { heading: '输入标题…', paragraph: '输入正文…', note: '输入提示内容…' }[block.type] || '输入内容…';
-        ta.addEventListener('input', () => { block.text = ta.value; dirty = true; });
-        // focus handler to track active block for bold toggle
-        ta.addEventListener('focus', () => {
-            document.querySelectorAll('.guide-block-card').forEach(c => c.classList.remove('guide-block-focused'));
-            ta.closest('.guide-block-card')?.classList.add('guide-block-focused');
-        });
-        body.append(ta);
-    }
-
-    function fillCodeBlockBody(body, block) {
-        const wrap = document.createElement('div');
-        wrap.className = 'guide-code-block';
-        const langRow = document.createElement('div');
-        langRow.className = 'guide-code-lang-wrap';
-        const langLabel = document.createElement('span');
-        langLabel.className = 'guide-code-lang-label';
-        langLabel.textContent = '语言:';
-        langRow.append(langLabel);
-        const langInput = document.createElement('input');
-        langInput.type = 'text';
-        langInput.className = 'guide-code-lang-input';
-        langInput.value = block.language || '';
-        langInput.placeholder = 'javascript';
-        langInput.addEventListener('input', () => { block.language = langInput.value; dirty = true; });
-        langRow.append(langInput);
-        wrap.append(langRow);
-        const ta = document.createElement('textarea');
-        ta.value = block.text || '';
-        ta.placeholder = '粘贴代码…';
-        ta.addEventListener('input', () => { block.text = ta.value; dirty = true; });
-        wrap.append(ta);
-        body.append(wrap);
-    }
-
-    function fillImageBlockBody(body, block) {
-        const img = document.createElement('img');
-        img.className = 'guide-block-image-preview';
-        img.src = imageBase + encodeURIComponent(block.imageId);
-        img.alt = block.alt || '';
-        img.style.width = `${block.width || 100}%`;
-        body.append(img);
-
-        const controls = document.createElement('div');
-        controls.className = 'guide-image-controls';
-        const wlbl = document.createElement('label');
-        wlbl.innerHTML = `宽度：<span>${block.width || 100}</span>%`;
-        const range = document.createElement('input');
-        range.type = 'range'; range.min = '15'; range.max = '100'; range.step = '1'; range.value = String(block.width || 100);
-        range.addEventListener('input', () => {
-            block.width = Number(range.value); img.style.width = `${block.width}%`;
-            wlbl.querySelector('span').textContent = block.width; dirty = true;
-        });
-        controls.append(wlbl, range);
-        const altInp = document.createElement('input');
-        altInp.type = 'text'; altInp.placeholder = '图片说明（可选）'; altInp.value = block.alt || '';
-        altInp.addEventListener('input', () => { block.alt = altInp.value; dirty = true; });
-        controls.append(altInp);
-        const capInp = document.createElement('input');
-        capInp.type = 'text'; capInp.placeholder = '图片注释（可选）'; capInp.value = block.caption || '';
-        capInp.addEventListener('input', () => { block.caption = capInp.value; dirty = true; });
-        controls.append(capInp);
-        body.append(controls);
-    }
-
-    function toggleBoldInBlock(card, block) {
-        const ta = card.querySelector('textarea');
-        if (!ta) return;
-        const start = ta.selectionStart;
-        const end = ta.selectionEnd;
-        if (start === end) { showStatus('请先选中要加粗的文字', true); return; }
-        if (!block.boldRanges) block.boldRanges = [];
-        // Check if this exact range is already fully bold
-        const isFullyBold = block.boldRanges.some(([s, e]) => s <= start && e >= end);
-        if (isFullyBold) {
-            // Unbold: remove ranges that are entirely within selection, split partially overlapping ones
-            const newRanges = [];
-            for (const [s, e] of block.boldRanges) {
-                if (e <= start || s >= end) { newRanges.push([s, e]); continue; }
-                if (s < start) newRanges.push([s, start]);
-                if (e > end) newRanges.push([end, e]);
+    const escapeMarkdown = text => text.replace(/[\\`*_{}\[\]()#+\-.!>|~"]/g, '\\$&');
+    function toSource(node) {
+        return (node?.blocks || []).map(block => {
+            if (block.type === 'markdown') return block.text;
+            if (block.type === 'image') {
+                const caption = block.caption ? ` "${escapeMarkdown(block.caption.replace(/\r?\n/g, ' '))}"` : '';
+                const width = block.width && block.width !== 100 ? `{width=${block.width}%}` : '';
+                return `![${escapeMarkdown((block.alt || '').replace(/\r?\n/g, ' '))}](guides/images/${block.imageId}${caption})${width}`;
             }
-            block.boldRanges = newRanges;
-        } else {
-            block.boldRanges.push([start, end]);
-        }
-        dirty = true;
+            if (block.type === 'code') {
+                const ticks = '`'.repeat(Math.max(3, ...(block.text.match(/`+/g) || []).map(run => run.length + 1)));
+                return `${ticks}${block.language || ''}\n${block.text}\n${ticks}`;
+            }
+            const text = spans(block).map(([part, bold]) => bold
+                ? part.split('\n').map(line => line ? `**${escapeMarkdown(line)}**` : '').join('\n') : escapeMarkdown(part)).join('');
+            if (block.type === 'heading') return `# ${text}`;
+            if (block.type === 'note') return text.split('\n').map(line => `> ${line}`).join('\n');
+            return text;
+        }).join('\n\n');
     }
-
-    /* ---- Block operations ---- */
-    function insertBlock(type, afterBlock) {
-        const node = selectedNode();
-        if (!node) return;
-        if (type === 'image') {
-            pendingAfterBlock = afterBlock;
-            pendingImageNodeId = node.id;
-            uploadInput.click();
+    function renderContent() {
+        const node = selected();
+        title.textContent = node?.title || '攻略专区';
+        byId('guide-title-icon').className = `fa fa-${iconFor(node?.title || '')}`;
+        content.replaceChildren();
+        if (!node?.blocks.length) {
+            content.append(el('p', node ? '该攻略暂时没有正文。' : '攻略内容正在整理中，敬请期待。', 'guide-empty'));
             return;
         }
-        const block = { type, text: '' };
-        if (type === 'code') { block.language = ''; }
-        const idx = afterBlock ? node.blocks.indexOf(afterBlock) + 1 : node.blocks.length;
-        node.blocks.splice(idx, 0, block);
-        dirty = true;
-        renderEditor();
-        // focus the new textarea
-        setTimeout(() => {
-            const cards = blocksContainer.querySelectorAll('.guide-block-card');
-            const card = cards[idx];
-            if (card) card.querySelector('textarea')?.focus();
-        }, 50);
+        for (const block of node.blocks) {
+            if (block.type === 'markdown') renderMarkdown(block.text, content);
+            else if (block.type === 'code') content.append(codeBlock(block.text, block.language));
+            else if (block.type === 'image') {
+                const figure = el('figure');
+                const img = el('img');
+                img.src = images + encodeURIComponent(block.imageId);
+                img.alt = block.alt || '';
+                img.loading = 'lazy';
+                img.style.width = `${Math.max(15, Math.min(100, Number(block.width) || 100))}%`;
+                figure.append(img);
+                if (block.caption) figure.append(el('figcaption', block.caption));
+                content.append(figure);
+            } else {
+                const part = el(block.type === 'heading' ? 'h3' : block.type === 'note' ? 'blockquote' : 'p', null, `guide-legacy fs-${block.fontSize || 'normal'}`);
+                spans(block).forEach(([text, bold]) => part.append(bold ? el('strong', text) : text));
+                content.append(part);
+            }
+        }
     }
-
-    function moveBlock(index, delta) {
-        const blocks = selectedNode().blocks;
-        const target = index + delta;
-        if (target < 0 || target >= blocks.length) return;
-        [blocks[index], blocks[target]] = [blocks[target], blocks[index]];
-        dirty = true;
-        renderEditor();
+    function setPreview(active) {
+        previewing = active;
+        source.hidden = active || !selected();
+        preview.hidden = !active;
+        previewToggle.textContent = active ? '返回编辑' : '预览';
+        previewToggle.setAttribute('aria-pressed', String(active));
+        if (!active) return;
+        preview.replaceChildren();
+        if (source.value.trim()) renderMarkdown(source.value, preview);
+        else preview.append(el('p', '暂无内容可预览。', 'guide-empty'));
     }
-
-    function chooseImage() {
-        if (uploading || !editing) return;
-        const node = selectedNode();
+    function syncControls() {
+        if (!isAdmin) return;
+        const node = selected();
+        byId('guide-toolbar').hidden = !editing;
+        byId('guide-sidebar-admin').hidden = !editing;
+        byId('guide-node-actions').hidden = !node;
+        byId('guide-add-root').disabled = busy;
+        byId('guide-add-child').disabled = busy || !node || !!node.parentId;
+        editToggle.hidden = !node && !editing;
+        editToggle.disabled = busy;
+        editToggle.querySelector('span').textContent = editing ? '退出编辑' : '编辑';
+        byId('guide-edit-cancel').disabled = busy;
+        for (const button of formatButtons) button.disabled = busy || !node || previewing;
+        byId('guide-tb-image').disabled = busy || !node || previewing;
+        previewToggle.disabled = busy || !node;
+        saveButton.disabled = busy || !dirty;
+        source.readOnly = busy;
+        for (const id of ['guide-name', 'guide-up', 'guide-down', 'guide-remove']) byId(id).disabled = busy;
+        editor.hidden = !editing;
+        content.hidden = editing;
+        byId('guide-markdown-help').hidden = !node;
+    }
+    function refresh() {
+        renderTree();
+        renderContent();
+        if (!isAdmin) return;
+        name.value = selected()?.title || '';
+        if (editing) source.value = toSource(selected());
+        setPreview(false);
+        syncControls();
+    }
+    function select(id) {
+        if (busy || id === selectedId) return;
+        selectedId = id;
+        refresh();
+    }
+    function startEditing() {
+        editing = true;
+        message('');
+        refresh();
+        if (selected()) source.focus();
+    }
+    function cancelEditing() {
+        if (busy || (dirty && !window.confirm('确定放弃本次未发布的修改吗？'))) return;
+        editing = false;
+        dirty = false;
+        nodes = structuredClone(published);
+        if (!selected()) selectedId = nodes[0]?.id;
+        message('');
+        refresh();
+    }
+    function applyFormat(kind) {
+        if (busy || !editing || !selected() || previewing) return;
+        const value = source.value;
+        let start = source.selectionStart, end = source.selectionEnd;
+        let text = value.slice(start, end);
+        let prefix = '', suffix = '', selectStart = 0;
+        if (kind === 'bold') {
+            text = text || '加粗文字';
+            const wrap = line => line.trim() ? line.replace(/^(\s*)(\S(?:.*\S)?)(\s*)$/, '$1**$2**$3') : line;
+            if (text.includes('\n')) text = text.split('\n').map(wrap).join('\n');
+            else { prefix = '**'; suffix = '**'; }
+        } else if (kind === 'link') {
+            const input = window.prompt('请输入链接地址（以 https:// 或 http:// 开头）', 'https://');
+            if (input === null) { source.focus(); return; }
+            const url = /^https?:\/\//i.test(input.trim()) && safeUrl(input.trim(), false);
+            if (!url) { message('请输入有效的 HTTP 或 HTTPS 链接。', true); source.focus(); return; }
+            text = escapeMarkdown(text.trim().replace(/\n/g, ' ') || '链接文字');
+            prefix = '[';
+            suffix = `](${url.replace(/[()]/g, character => character === '(' ? '%28' : '%29')})`;
+        } else if (kind === 'code') {
+            text = text || '在这里写代码';
+            const fence = '`'.repeat(text.match(/`+/g)?.reduce((size, run) => Math.max(size, run.length + 1), 3) || 3);
+            prefix = (start > 0 && value[start - 1] !== '\n' ? '\n' : '') + fence + '\n';
+            suffix = '\n' + fence + (end < value.length && value[end] !== '\n' ? '\n' : '');
+        } else if (['heading', 'quote', 'list', 'ordered'].includes(kind)) {
+            start = start === 0 ? 0 : value.lastIndexOf('\n', start - 1) + 1;
+            const lastNewline = value.indexOf('\n', end > start && value[end - 1] === '\n' ? end - 1 : end);
+            end = lastNewline === -1 ? value.length : lastNewline;
+            const body = value.slice(start, end) || ({heading: '小节标题', quote: '在这里写提示内容'}[kind] || '列表内容');
+            let item = 0;
+            text = body.split('\n').map(line => {
+                if (!line.trim()) return line;
+                const marker = kind === 'heading' ? '# ' : kind === 'quote' ? '> ' : kind === 'ordered' ? `${++item}. ` : '- ';
+                if (!selectStart) selectStart = marker.length;
+                return marker + line.replace(/^\s*(?:#{1,6}\s+|>\s*|[-+*]\s+|\d+[.)]\s+)?/, '');
+            }).join('\n');
+            if (text.includes('\n')) selectStart = 0;
+        } else return;
+        if (value.length - (end - start) + prefix.length + text.length + suffix.length > maxLength) {
+            message('单篇攻略的 Markdown 内容不能超过 200000 字符。', true);
+            source.focus();
+            return;
+        }
+        source.setRangeText(prefix + text + suffix, start, end, 'end');
+        source.focus();
+        source.setSelectionRange(start + prefix.length + selectStart, start + prefix.length + text.length);
+        recordSource();
+        message('');
+    }
+    function recordSource() {
+        const node = selected();
         if (!node) return;
-        pendingImageNodeId = node.id;
-        pendingAfterBlock = null;
-        uploadInput.click();
+        node.blocks = source.value.trim() ? [{type: 'markdown', text: source.value}] : [];
+        dirty = true;
+        syncControls();
     }
-
-    /* ---- Save ---- */
     async function save() {
-        if (uploading || saving) return;
-        const node = selectedNode();
-        if (node && !node.title.trim()) { showStatus('目录标题不能为空。', true); nameInput.focus(); return; }
-        saving = true;
-        document.getElementById('guide-save').disabled = true;
+        if (busy || !editing || !dirty) return;
+        const invalid = nodes.find(node => !node.title.trim());
+        if (invalid) { select(invalid.id); name.focus(); message('目录标题不能为空。', true); return; }
+        if (nodes.some(node => node.blocks.some(block => block.type === 'markdown' && block.text.length > maxLength))) {
+            message('单篇攻略的 Markdown 内容不能超过 200000 字符。', true);
+            return;
+        }
+        busy = true;
+        syncControls();
         try {
-            const snapshot = await request(apiUrl, {
-                method: 'PUT', headers: { ...csrf, 'Content-Type': 'application/json' },
-                body: JSON.stringify({ version, nodes })
+            const snapshot = await request(api, {
+                method: 'PUT', headers: {...headers, 'Content-Type': 'application/json'},
+                body: JSON.stringify({version, nodes})
             });
             version = snapshot.version;
-            dirty = false;
-            showStatus('攻略已保存并发布。');
-            renderTree();
-            renderContent(selectedNode());
-        } catch (error) { showStatus(error.message, true); }
-        finally { saving = false; document.getElementById('guide-save').disabled = false; }
+            published = snapshot.nodes;
+            nodes = structuredClone(published);
+            dirty = editing = false;
+            refresh();
+            message('攻略已保存并发布。');
+        } catch (error) { message(error.message, true); }
+        finally { busy = false; syncControls(); }
     }
-
-    /* ---- Node selection ---- */
-    function selectNode(id) {
-        if (selectedId === id || uploading || saving) return;
-        if (editing && dirty) {
-            if (!window.confirm('有未保存的修改，确定切换目录吗？')) return;
-        }
+    function addNode(parentId) {
+        if (busy) return;
+        const id = globalThis.crypto.randomUUID?.() || '10000000-1000-4000-8000-100000000000'.replace(/[018]/g,
+            digit => (+digit ^ globalThis.crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> +digit / 4).toString(16));
+        nodes.push({id, parentId, title: parentId ? '新子目录' : '新攻略目录', blocks: []});
         selectedId = id;
-        dirty = false;
-        title.textContent = (selectedNode() || {}).title || '攻略专区';
+        dirty = true;
+        startEditing();
+        name.select();
+    }
+    function shift(direction) {
+        const node = selected();
+        if (busy || !node) return;
+        const siblings = nodes.filter(other => other.parentId === node.parentId);
+        const other = siblings[siblings.indexOf(node) + direction];
+        if (!other) return;
+        const from = nodes.indexOf(node), to = nodes.indexOf(other);
+        [nodes[from], nodes[to]] = [nodes[to], nodes[from]];
+        dirty = true;
         renderTree();
-        renderContent(selectedNode());
-        if (editing) renderEditor();
+        syncControls();
     }
-
-    /* ---- Initial load ---- */
-    async function load() {
-        try {
-            const snapshot = await request(apiUrl);
-            version = snapshot.version;
-            nodes.splice(0, nodes.length, ...(snapshot.nodes || []));
-            if (!nodes.some(n => n.id === selectedId)) selectedId = nodes[0]?.id || null;
-            renderTree();
-            renderContent(selectedNode());
-            if (isAdmin) editToggle.hidden = false;
-        } catch (error) {
-            showStatus(error.message, true);
-            contentArea.textContent = '攻略暂时无法加载，请稍后重试。';
-        }
-    }
-
-    /* ---- Event bindings ---- */
     if (isAdmin) {
-        sidebarAdmin.hidden = false;
-        editToggle.hidden = false;
-
-        // edit toggle
-        editToggle.addEventListener('click', () => {
-            if (editing) { exitEditMode(); } else { enterEditMode(); }
+        editToggle.addEventListener('click', () => editing ? cancelEditing() : startEditing());
+        byId('guide-edit-cancel').addEventListener('click', cancelEditing);
+        byId('guide-add-root').addEventListener('click', () => addNode(null));
+        byId('guide-add-child').addEventListener('click', () => {
+            const node = selected();
+            if (node && !node.parentId) addNode(node.id);
         });
-
-        // cancel
-        document.getElementById('guide-edit-cancel').addEventListener('click', () => exitEditMode());
-
-        // toolbar: bold (active block's textarea)
-        document.getElementById('guide-tb-bold').addEventListener('click', () => {
-            const focused = blocksContainer.querySelector('.guide-block-focused textarea');
-            if (!focused) { showStatus('请先点击要编辑的段落。', true); return; }
-            const card = focused.closest('.guide-block-card');
-            const idx = Number(card.dataset.index);
-            const block = selectedNode().blocks[idx];
-            if (!block) return;
-            toggleBoldInBlock(card, block);
-        });
-
-        // toolbar: font size
-        document.getElementById('guide-tb-fontsize').addEventListener('change', () => {
-            const focused = blocksContainer.querySelector('.guide-block-focused');
-            if (!focused) return;
-            const idx = Number(focused.dataset.index);
-            const block = selectedNode().blocks[idx];
-            if (!block || block.type === 'image' || block.type === 'code') return;
-            block.fontSize = document.getElementById('guide-tb-fontsize').value;
+        byId('guide-up').addEventListener('click', () => shift(-1));
+        byId('guide-down').addEventListener('click', () => shift(1));
+        byId('guide-remove').addEventListener('click', () => {
+            const node = selected();
+            if (busy || !node || !window.confirm(`确定删除「${node.title}」${node.parentId ? '' : '及其子目录（如有）'}？发布后生效。`)) return;
+            nodes = nodes.filter(other => other.id !== node.id && other.parentId !== node.id);
+            selectedId = nodes[0]?.id;
             dirty = true;
+            refresh();
         });
-
-        // toolbar: insert image
-        document.getElementById('guide-tb-image').addEventListener('click', () => chooseImage());
-
-        // toolbar: insert code
-        document.getElementById('guide-tb-code').addEventListener('click', () => {
-            if (!editing) return;
-            const node = selectedNode();
-            if (!node) return;
-            node.blocks.push({ type: 'code', text: '', language: '' });
+        name.addEventListener('input', () => {
+            selected().title = name.value;
             dirty = true;
-            renderEditor();
-            setTimeout(() => {
-                const last = blocksContainer.querySelector('.guide-block-card:last-of-type textarea');
-                if (last) last.focus();
-            }, 50);
+            renderTree();
+            renderContent();
+            syncControls();
         });
-
-        // toolbar: add heading
-        document.getElementById('guide-tb-add-heading').addEventListener('click', () => {
-            if (!editing) return;
-            const node = selectedNode();
-            if (!node) return;
-            node.blocks.push({ type: 'heading', text: '' });
-            dirty = true;
-            renderEditor();
-            setTimeout(() => {
-                const last = blocksContainer.querySelector('.guide-block-card:last-of-type textarea');
-                if (last) last.focus();
-            }, 50);
-        });
-
-        // toolbar: add paragraph
-        document.getElementById('guide-tb-add-para').addEventListener('click', () => {
-            if (!editing) return;
-            const node = selectedNode();
-            if (!node) return;
-            node.blocks.push({ type: 'paragraph', text: '' });
-            dirty = true;
-            renderEditor();
-            setTimeout(() => {
-                const last = blocksContainer.querySelector('.guide-block-card:last-of-type textarea');
-                if (last) last.focus();
-            }, 50);
-        });
-
-        // toolbar: add note
-        document.getElementById('guide-tb-add-note').addEventListener('click', () => {
-            if (!editing) return;
-            const node = selectedNode();
-            if (!node) return;
-            node.blocks.push({ type: 'note', text: '' });
-            dirty = true;
-            renderEditor();
-            setTimeout(() => {
-                const last = blocksContainer.querySelector('.guide-block-card:last-of-type textarea');
-                if (last) last.focus();
-            }, 50);
-        });
-
-        // save
-        document.getElementById('guide-save').addEventListener('click', save);
-
-        // sidebar: add root node
-        document.getElementById('guide-add-root').addEventListener('click', () => {
-            if (editing && dirty) { if (!window.confirm('有未保存的修改，确定新建目录吗？')) return; }
-            dirty = false;
-            const node = { id: randomId(), parentId: null, title: '新攻略目录', blocks: [] };
-            nodes.push(node); dirty = true; selectedId = node.id;
-            renderTree(); renderContent(node);
-            if (editing) renderEditor();
-            nameInput.focus();
-        });
-
-        // sidebar: add child
-        document.getElementById('guide-add-child').addEventListener('click', () => {
-            if (editing && dirty) { if (!window.confirm('有未保存的修改，确定新建子目录吗？')) return; }
-            const parent = selectedNode();
-            if (!parent || parent.parentId) return;
-            dirty = false;
-            const node = { id: randomId(), parentId: parent.id, title: '新子目录', blocks: [] };
-            nodes.splice(nodes.indexOf(parent) + 1, 0, node); dirty = true; selectedId = node.id;
-            renderTree(); renderContent(node);
-            if (editing) renderEditor();
-            nameInput.focus();
-        });
-
-        // sidebar: title input
-        nameInput.addEventListener('input', () => {
-            const node = selectedNode(); if (!node) return;
-            node.title = nameInput.value; dirty = true; renderTree();
-        });
-
-        // sidebar: move up/down
-        document.getElementById('guide-up').addEventListener('click', () => shiftNode(-1));
-        document.getElementById('guide-down').addEventListener('click', () => shiftNode(1));
-
-        // sidebar: delete node
-        document.getElementById('guide-remove').addEventListener('click', () => {
-            const node = selectedNode(); if (!node) return;
-            const children = nodes.filter(n => n.parentId === node.id);
-            if (!window.confirm(`确定删除"${node.title}"${children.length ? '及其子目录' : ''}吗？`)) return;
-            const removeIds = new Set([node.id, ...children.map(c => c.id)]);
-            for (let i = nodes.length - 1; i >= 0; i--) if (removeIds.has(nodes[i].id)) nodes.splice(i, 1);
-            dirty = true; selectedId = nodes[0]?.id || null;
-            renderTree(); renderContent(selectedNode());
-            if (editing) renderEditor();
-        });
-
-        // image upload
-        uploadInput.addEventListener('change', async e => {
-            const file = e.target.files[0]; e.target.value = '';
-            if (!file || !pendingImageNodeId) return;
+        source.addEventListener('input', recordSource);
+        formatButtons.forEach(button => button.addEventListener('click', () => applyFormat(button.dataset.format)));
+        previewToggle.addEventListener('click', () => { setPreview(!previewing); syncControls(); });
+        saveButton.addEventListener('click', save);
+        byId('guide-tb-image').addEventListener('click', () => upload.click());
+        upload.addEventListener('change', async () => {
+            const file = upload.files[0];
+            upload.value = '';
+            if (!file || busy || !selected() || !editing) return;
             if (file.size > 2 * 1024 * 1024 || !['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
-                showStatus('图片仅支持 PNG、JPEG 或 WebP，且文件不能超过 2MB。', true);
-                pendingImageNodeId = null; pendingAfterBlock = null; return;
+                message('图片仅支持 PNG、JPEG 或 WebP，且不能超过 2MB。', true);
+                return;
             }
-            const formData = new FormData(); formData.append('file', file);
-            uploading = true; document.getElementById('guide-save').disabled = true;
+            const form = new FormData();
+            form.append('file', file);
+            const start = source.selectionStart, end = source.selectionEnd;
+            busy = true;
+            syncControls();
             try {
-                const result = await request(`${apiUrl}/images`, { method: 'POST', headers: csrf, body: formData });
-                const imgBlock = { type: 'image', imageId: result.id, width: 100, alt: '', caption: '' };
-                const node = nodes.find(n => n.id === pendingImageNodeId);
-                if (!node) { showStatus('目录已被移除，图片上传成功但未插入。', true); return; }
-                const idx = pendingAfterBlock ? node.blocks.indexOf(pendingAfterBlock) + 1 : node.blocks.length;
-                node.blocks.splice(Math.max(0, idx), 0, imgBlock);
-                dirty = true; renderEditor(); showStatus('图片已上传并插入。');
-            } catch (error) { showStatus(error.message, true); }
-            finally { uploading = false; pendingImageNodeId = null; pendingAfterBlock = null; document.getElementById('guide-save').disabled = false; }
+                const result = await request(`${api}/images`, {method: 'POST', headers, body: form});
+                source.setRangeText(`\n\n![攻略配图](guides/images/${result.id})\n\n`, start, end, 'end');
+                recordSource();
+                message('图片已插入，发布后对读者可见。');
+            } catch (error) { message(error.message, true); }
+            finally { busy = false; syncControls(); source.focus(); }
         });
-
-        // keyboard shortcut: Ctrl+S to save
-        document.addEventListener('keydown', e => {
-            if (e.ctrlKey && e.key === 's' && editing && !saving) {
-                e.preventDefault(); save();
+        document.addEventListener('keydown', event => {
+            if (editing && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+                event.preventDefault();
+                save();
             }
         });
+        window.addEventListener('beforeunload', event => {
+            if (dirty) { event.preventDefault(); event.returnValue = ''; }
+        });
+        busy = true;
+        syncControls();
     }
-
-    /* ---- Node shift ---- */
-    function shiftNode(direction) {
-        const node = selectedNode(); if (!node) return;
-        const siblings = nodes.filter(n => n.parentId === node.parentId);
-        const index = siblings.indexOf(node);
-        const target = index + direction;
-        if (target < 0 || target >= siblings.length) return;
-        [nodes[nodes.indexOf(siblings[Math.min(index, target)])], nodes[nodes.indexOf(siblings[Math.max(index, target)])]]
-            = [nodes[nodes.indexOf(siblings[Math.max(index, target)])], nodes[nodes.indexOf(siblings[Math.min(index, target)])]];
-        dirty = true; renderTree();
-    }
-
-    /* ---- kick off ---- */
-    load();
+    request(api).then(snapshot => {
+        version = snapshot.version;
+        published = snapshot.nodes;
+        nodes = structuredClone(published);
+        selectedId = nodes.find(node => !node.parentId)?.id;
+        busy = false;
+        refresh();
+    }).catch(error => {
+        message(error.message, true);
+        content.textContent = '攻略暂时无法加载，请刷新页面后重试。';
+    });
 })();

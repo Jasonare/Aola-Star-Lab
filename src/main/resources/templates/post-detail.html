@@ -38,8 +38,8 @@
                 </form>
                 <p style="white-space: pre-wrap" th:text="${post.body}">
                 </p>
-                <div class="article-gallery" th:if="${post.kind.name() == 'BLOG' and !#lists.isEmpty(imageUrls)}"><a class="image-tile image-lightbox-link" th:each="imageUrl, stat : ${imageUrls}" th:href="@{${imageUrl}}" th:attr="aria-label='查看第 ' + ${stat.count} + ' 张文章图片'" aria-haspopup="dialog"><img th:src="@{${imageUrl}}" th:alt="'文章图片 ' + ${stat.count}" loading="lazy" decoding="async"></a></div>
-                <dialog class="article-lightbox" id="article-lightbox" aria-label="文章图片浏览" th:if="${post.kind.name() == 'BLOG' and !#lists.isEmpty(imageUrls)}">
+                <div class="article-gallery" th:if="${post.kind.name() != 'VIDEO' and !#lists.isEmpty(imageUrls)}"><a class="image-tile image-lightbox-link" th:each="imageUrl, stat : ${imageUrls}" th:href="@{${imageUrl}}" th:attr="aria-label='查看第 ' + ${stat.count} + ' 张文章图片'" aria-haspopup="dialog"><img th:src="@{${imageUrl}}" th:alt="'文章图片 ' + ${stat.count}" loading="lazy" decoding="async"></a></div>
+                <dialog class="article-lightbox" id="article-lightbox" aria-label="文章图片浏览" th:if="${post.kind.name() != 'VIDEO' and !#lists.isEmpty(imageUrls)}">
                     <div class="article-lightbox-toolbar"><span id="lightbox-count" aria-live="polite"></span><button type="button" id="lightbox-close" aria-label="关闭图片浏览">关闭</button></div>
                     <div class="article-lightbox-content">
                         <button type="button" id="lightbox-prev" aria-label="上一张图片">‹</button>

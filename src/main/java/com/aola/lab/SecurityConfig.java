@@ -76,6 +76,7 @@ public class SecurityConfig {
                 }, org.springframework.security.web.access.intercept.AuthorizationFilter.class)
                 .authorizeHttpRequests(auth -> auth
                 .requestMatchers("/css/**", "/images/**", "/login", "/register", "/error").permitAll()
+                .requestMatchers("/recommended", "/recommended/api/**").authenticated()
                 .requestMatchers("/admin/**").hasRole("ADMIN")
                 .requestMatchers(HttpMethod.PUT, "/chronicle/api", "/guides/api").hasRole("ADMIN")
                 .requestMatchers(HttpMethod.POST, "/guides/api/images").hasRole("ADMIN")
@@ -95,7 +96,7 @@ public class SecurityConfig {
                     log.setUser(user);
                     logs.save(log);
                     request.getSession(true).setAttribute("showLoginWelcome", true);
-                    response.sendRedirect(request.getContextPath() + "/");
+                    response.sendRedirect(request.getContextPath() + "/recommended");
                 }).permitAll())
                 .logout(logout -> logout.logoutSuccessUrl("/login?logout"))
                 .build();

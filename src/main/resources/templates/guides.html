@@ -7,6 +7,14 @@
               th:attr="data-api=@{/guides/api},data-images=@{/guides/images/},data-csrf=${_csrf.token},data-header=${_csrf.headerName}"
               th:with="isAdmin=${currentUser != null and currentUser.admin}"
               th:data-admin="${isAdmin}">
+            <header class="guide-hero">
+                <span class="guide-hero-icon" aria-hidden="true">
+                    <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round">
+                        <path d="m12 4 5-2 4 4-4 3-5-5Zm0 0L7 2 3 6l4 3 5-5Zm0 0v9m0 0-5-4-4 3 5 4 4-3Zm0 0 5-4 4 3-5 4-4-3Zm-6 2v4l6 3 6-3v-4m-6-2v9"/>
+                    </svg>
+                </span>
+                <h1>奥拉攻略专区</h1>
+            </header>
             <p id="guide-status" class="guide-status" role="status" hidden></p>
             <div class="guide-layout">
                 <aside class="guide-sidebar" aria-label="攻略目录">
@@ -32,8 +40,8 @@
                 <article class="guide-article" id="guide-article">
                     <header class="guide-article-header">
                         <div class="guide-article-title-row">
-                            <h2 class="guide-article-title"><span id="guide-title">攻略专区</span></h2>
-                            <button type="button" id="guide-edit-toggle" class="guide-edit-toggle" th:if="${isAdmin}" title="编辑攻略">
+                            <h2 class="guide-article-title"><i id="guide-title-icon" class="fa fa-file-text-o" aria-hidden="true"></i><span id="guide-title">攻略专区</span></h2>
+                            <button type="button" id="guide-edit-toggle" class="guide-edit-toggle" th:if="${isAdmin}" hidden>
                                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                                     <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/>
                                     <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>
@@ -41,46 +49,30 @@
                                 <span>编辑</span>
                             </button>
                         </div>
-                        <div id="guide-toolbar" class="guide-toolbar" hidden>
-                            <div class="guide-toolbar-group">
-                                <button type="button" id="guide-tb-bold" class="guide-tb-btn" title="加粗"><strong>B</strong></button>
-                                <select id="guide-tb-fontsize" class="guide-tb-select">
-                                    <option value="small">小号</option>
-                                    <option value="normal" selected>标准</option>
-                                    <option value="large">大号</option>
-                                </select>
-                            </div>
-                            <span class="guide-tb-sep"></span>
-                            <div class="guide-toolbar-group">
-                                <button type="button" id="guide-tb-image" class="guide-tb-btn" title="插入图片">
-                                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                        <rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/>
-                                    </svg>
-                                </button>
-                                <button type="button" id="guide-tb-code" class="guide-tb-btn" title="插入代码块">
-                                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                        <polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/>
-                                    </svg>
-                                </button>
-                            </div>
-                            <span class="guide-tb-sep"></span>
-                            <div class="guide-toolbar-group">
-                                <button type="button" id="guide-tb-add-heading" class="guide-tb-btn" title="插入标题">H</button>
-                                <button type="button" id="guide-tb-add-para" class="guide-tb-btn" title="插入段落">¶</button>
-                                <button type="button" id="guide-tb-add-note" class="guide-tb-btn" title="插入提示">
-                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
-                                </button>
-                            </div>
+                        <div id="guide-toolbar" class="guide-toolbar" role="group" aria-labelledby="guide-toolbar-label" th:if="${isAdmin}" hidden>
+                            <span class="guide-markdown-hint" id="guide-toolbar-label">写作工具</span>
+                            <button type="button" class="guide-format-button" data-format="heading" title="插入小节标题">小节标题</button>
+                            <button type="button" class="guide-format-button" data-format="bold" title="加粗所选文字"><strong>B</strong> 加粗</button>
+                            <button type="button" class="guide-format-button" data-format="quote" title="插入提示框">提示框</button>
+                            <button type="button" class="guide-format-button" data-format="list" title="插入项目列表">项目列表</button>
+                            <button type="button" class="guide-format-button" data-format="ordered" title="插入编号列表">编号列表</button>
+                            <button type="button" class="guide-format-button" data-format="link" title="插入链接">链接</button>
+                            <button type="button" class="guide-format-button" data-format="code" title="插入代码块">代码</button>
                             <span class="guide-tb-spacer"></span>
+                            <button type="button" id="guide-tb-image">插入图片</button>
+                            <button type="button" id="guide-preview-toggle" aria-pressed="false">预览</button>
                             <button type="button" id="guide-save" class="guide-tb-save" disabled>发布</button>
-                            <button type="button" id="guide-edit-cancel" class="guide-tb-cancel">取消</button>
+                            <button type="button" id="guide-edit-cancel">取消</button>
                         </div>
                     </header>
                     <div id="guide-content" class="guide-content">正在加载攻略…</div>
-                    <div id="guide-editor" class="guide-editor" hidden>
-                        <div id="guide-blocks"></div>
+                    <div id="guide-editor" class="guide-editor" th:if="${isAdmin}" hidden>
+                        <textarea id="guide-markdown" class="guide-markdown-editor" aria-label="Markdown 攻略内容"
+                                  aria-describedby="guide-markdown-help" placeholder="# 小节标题&#10;&#10;在这里编写攻略…"></textarea>
+                        <div id="guide-preview" class="guide-content guide-preview" hidden></div>
+                        <p id="guide-markdown-help" class="guide-markdown-help">支持标题、列表、引用提示框、加粗、链接、图片及代码块。</p>
                     </div>
-                    <input id="guide-upload" type="file" accept="image/png,image/jpeg,image/webp" hidden>
+                    <input id="guide-upload" th:if="${isAdmin}" type="file" accept="image/png,image/jpeg,image/webp" hidden>
                 </article>
             </div>
         </main>

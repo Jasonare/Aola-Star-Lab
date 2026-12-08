@@ -71,6 +71,8 @@ class ApplicationTest {
     Folders folders;
     @Autowired
     FileStore files;
+    @Autowired
+    Repositories.Groups groups;
 
     private User author;
     private User other;
@@ -86,6 +88,37 @@ class ApplicationTest {
         admin = service.user("adminuser");
         admin.setAdmin(true);
         users.save(admin);
+    }
+
+    @Test
+    @org.springframework.test.context.jdbc.Sql(statements = {
+            "CREATE TABLE IF NOT EXISTS platform_groups (id BIGINT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(50), description VARCHAR(200), created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)",
+            "MERGE INTO platform_groups (id, name, created_at) KEY(id) VALUES (1, '回忆之风', CURRENT_TIMESTAMP)",
+            "CREATE TABLE IF NOT EXISTS guide_snapshot (id TINYINT PRIMARY KEY, version BIGINT, nodes_json CLOB, group_id BIGINT)",
+            "MERGE INTO guide_snapshot KEY(id) VALUES (1, 0, '[]', 1)",
+            "CREATE TABLE IF NOT EXISTS guide_images (id CHAR(36) PRIMARY KEY, file_key VARCHAR(100), mime_type VARCHAR(32))"
+    })
+    void groupRenamePreservesCsrfAndReportsValidationErrors() throws Exception {
+        jdbc.update("INSERT INTO platform_groups (id, name, created_at) VALUES (2, '已有群组', CURRENT_TIMESTAMP)");
+        var administrator = user("adminuser").roles("ADMIN");
+        var page = mvc.perform(get("/lab/admin").contextPath("/lab").with(administrator))
+                .andExpect(status().isOk())
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("data-group-edit-url=\"/lab/admin/groups/1/edit\"")))
+                .andReturn().getResponse().getContentAsString();
+        assertThat(page.substring(page.indexOf("id=\"group-edit-form\""), page.indexOf("id=\"cancel-group-edit\"")))
+                .contains("name=\"_csrf\"");
+        mvc.perform(post("/admin/groups/1/edit").with(administrator).param("name", "新名称"))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/admin/groups/1/edit").with(administrator).with(csrf()).param("name", "已有群组"))
+                .andExpect(header().string("Location", "/admin?tab=groups-tab"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.flash().attributeExists("groupEditError"));
+        mvc.perform(post("/admin/groups/1/edit").with(administrator).with(csrf())
+                        .param("name", " 新名称 ").param("description", "新的简介"))
+                .andExpect(header().string("Location", "/admin?tab=groups-tab"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.flash().attributeExists("groupEditSuccess"));
+        entityManager.flush();
+        assertThat(jdbc.queryForObject("SELECT name FROM platform_groups WHERE id = 1", String.class)).isEqualTo("新名称");
+        assertThat(jdbc.queryForObject("SELECT description FROM platform_groups WHERE id = 1", String.class)).isEqualTo("新的简介");
     }
 
     @Test
@@ -148,6 +181,28 @@ class ApplicationTest {
             mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put("/guides/api")
                     .with(adminSession).with(csrf()).contentType("application/json").content(invalid))
                     .andExpect(status().isBadRequest());
+
+            var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+            var markdownSnapshot = (com.fasterxml.jackson.databind.node.ObjectNode) mapper.readTree(snapshot);
+            markdownSnapshot.put("version", 1);
+            var article = (com.fasterxml.jackson.databind.node.ObjectNode) markdownSnapshot.path("nodes").get(1);
+            String markdown = "## 游戏入门\n\n> **提示**\n\n![攻略截图](guides/images/" + imageId + ")\n";
+            var markdownBlock = article.putArray("blocks").addObject().put("type", "markdown");
+            markdownBlock.put("text", 42);
+            mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put("/guides/api")
+                    .with(adminSession).with(csrf()).contentType("application/json")
+                    .content(mapper.writeValueAsString(markdownSnapshot)))
+                    .andExpect(status().isBadRequest());
+
+            markdownBlock.put("text", markdown);
+            mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put("/guides/api")
+                    .with(adminSession).with(csrf()).contentType("application/json")
+                    .content(mapper.writeValueAsString(markdownSnapshot)))
+                    .andExpect(status().isOk());
+            markdownSnapshot.put("version", 2);
+            mvc.perform(get("/guides/api").with(reader)).andExpect(status().isOk())
+                    .andExpect(content().json(mapper.writeValueAsString(markdownSnapshot),
+                            org.springframework.test.json.JsonCompareMode.STRICT));
         } finally {
             files.delete(fileKey);
         }
@@ -167,7 +222,7 @@ class ApplicationTest {
     private org.springframework.mock.web.MockHttpSession loginSession(String username, String password) throws Exception {
         return (org.springframework.mock.web.MockHttpSession) mvc.perform(post("/login").with(csrf())
                 .param("username", username).param("password", password))
-                .andExpect(header().string("Location", "/"))
+                .andExpect(header().string("Location", "/recommended"))
                 .andReturn().getRequest().getSession(false);
     }
 
@@ -239,7 +294,7 @@ class ApplicationTest {
         var login = mvc.perform(post("/login").with(csrf()).param("username", "奥拉伙伴123")
                 .param("password", "password123"))
                 .andExpect(status().is3xxRedirection())
-                .andExpect(header().string("Location", "/"))
+                .andExpect(header().string("Location", "/recommended"))
                 .andReturn();
         mvc.perform(get("/").session((org.springframework.mock.web.MockHttpSession) login.getRequest().getSession(false)))
                 .andExpect(status().isOk())
@@ -281,7 +336,7 @@ class ApplicationTest {
                 .param("password", "aolaResource")
                 .param("verificationCode", "5aWl5ouJ5pif5oCA5pen6LWE5rqQ5pW05ZCI"))
                 .andExpect(status().is3xxRedirection())
-                .andExpect(header().string("Location", "/"));
+                .andExpect(header().string("Location", "/recommended"));
     }
 
     @Test
@@ -290,7 +345,7 @@ class ApplicationTest {
                 .param("username", "author")
                 .param("password", "password123"))
                 .andExpect(status().is3xxRedirection())
-                .andExpect(header().string("Location", "/"))
+                .andExpect(header().string("Location", "/recommended"))
                 .andReturn();
 
         org.springframework.mock.web.MockHttpSession session =

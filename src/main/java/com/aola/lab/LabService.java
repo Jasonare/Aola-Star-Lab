@@ -195,6 +195,9 @@ public class LabService {
             throw new IllegalArgumentException("标签不存在");
         }
         p.setTags(new HashSet<>(selected));
+        if (kind == Kind.DISCUSSION && p.getGroup() == null) {
+            throw new IllegalArgumentException("请选择帖子所属群组");
+        }
         if (kind == Kind.VIDEO && p.getFileKey() == null) {
             throw new IllegalArgumentException("请上传视频");
         }

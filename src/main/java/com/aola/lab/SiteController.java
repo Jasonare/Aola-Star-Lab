@@ -213,6 +213,57 @@ public class SiteController {
         return "dashboard";
     }
 
+    @GetMapping("/recommended")
+    public String recommended(@RequestParam(required = false) String cursor, Model model) {
+        populateFeed(cursor, model);
+        return "recommended";
+    }
+
+    private String feedCursor(Repositories.Posts.DiscussionEntry entry) {
+        return java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(
+                (entry.getPost().getId() + ":" + entry.getActivity()).getBytes(StandardCharsets.UTF_8));
+    }
+
+    @GetMapping("/recommended/api")
+    public String recommendedBatch(@RequestParam(required = false) String cursor, Model model) {
+        populateFeed(cursor, model);
+        return "recommended :: feedCards";
+    }
+
+    private void populateFeed(String cursor, Model model) {
+        LocalDateTime before = null;
+        Long beforeId = null;
+        if (cursor != null && !cursor.isBlank()) {
+            try {
+                String[] parts = new String(java.util.Base64.getUrlDecoder().decode(cursor), StandardCharsets.UTF_8)
+                        .split(":", 2);
+                beforeId = Long.valueOf(parts[0]);
+                before = LocalDateTime.parse(parts[1]);
+            } catch (RuntimeException e) {
+                throw new IllegalArgumentException("帖子列表游标无效");
+            }
+        }
+        List<Repositories.Posts.DiscussionEntry> entries = posts.findDiscussionFeed(Kind.DISCUSSION, before,
+                beforeId, org.springframework.data.domain.PageRequest.of(0, 6));
+        List<Post> feed = entries.stream().limit(5).map(Repositories.Posts.DiscussionEntry::getPost).toList();
+        model.addAttribute("feedPosts", feed);
+        model.addAttribute("feedActivity", entries.stream().collect(java.util.stream.Collectors.toMap(
+                entry -> entry.getPost().getId(), Repositories.Posts.DiscussionEntry::getActivity)));
+        model.addAttribute("feedSummaries", feed.stream().collect(java.util.stream.Collectors.toMap(Post::getId, post -> {
+            String body = post.getBody() == null ? "" : post.getBody().strip().replaceAll("\\s+", " ");
+            return body.codePointCount(0, body.length()) > 50
+                    ? body.substring(0, body.offsetByCodePoints(0, 50)) + "…" : body;
+        })));
+        model.addAttribute("feedLikeCounts", feed.stream().collect(java.util.stream.Collectors.toMap(Post::getId,
+                postLikes::countByPost)));
+        model.addAttribute("feedCommentCounts", feed.stream().collect(java.util.stream.Collectors.toMap(Post::getId,
+                comments::countByPost)));
+        model.addAttribute("feedGroupCounts", feed.stream().collect(java.util.stream.Collectors.toMap(Post::getId,
+                post -> posts.countPublicDiscussions(Kind.DISCUSSION, post.getGroup().getId()))));
+        model.addAttribute("nextCursor", entries.size() > 5 ? feedCursor(entries.get(4)) : "");
+        model.addAttribute("feedHasMore", entries.size() > 5);
+    }
+
     @GetMapping("/chronicle")
     public String chronicle() {
         return "chronicle";
@@ -265,7 +316,8 @@ public class SiteController {
             @RequestParam(required = false) Long tag, @RequestParam(required = false) Kind kind,
             @RequestParam(defaultValue = "time") String sort,
             @RequestParam(required = false) @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) LocalDate from,
-            @RequestParam(required = false) @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) LocalDate until, Model model) {
+            @RequestParam(required = false) @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) LocalDate until,
+            @RequestParam(required = false) Integer page, @RequestParam(required = false) Integer perPage, Model model) {
         if (from != null && until != null && from.isAfter(until)) {
             throw new IllegalArgumentException("起始时间不能晚于终止时间");
         }
@@ -273,19 +325,21 @@ public class SiteController {
         String query = q == null ? "" : q.trim().toLowerCase(Locale.ROOT);
         LocalDateTime fromTime = from == null ? null : from.atStartOfDay();
         LocalDateTime untilTime = until == null ? null : until.plusDays(1).atStartOfDay();
-        List<Post> source = fromTime != null && untilTime != null
-                ? posts.findByUpdatedAtGreaterThanEqualAndUpdatedAtLessThanOrderByUpdatedAtDesc(fromTime, untilTime)
-                : fromTime != null ? posts.findByUpdatedAtGreaterThanEqualOrderByUpdatedAtDesc(fromTime)
-                : untilTime != null ? posts.findByUpdatedAtLessThanOrderByUpdatedAtDesc(untilTime)
-                : posts.findByGroupOrderByUpdatedAtDesc(currentGroupId(model));
-        List<Post> visiblePosts = source.stream()
-                .filter(post -> service.canView(user, post))
-                .filter(post -> kind == null || post.getKind() == kind)
-                .filter(post -> query.isEmpty() || post.getTitle().toLowerCase(Locale.ROOT).contains(query)
-                        || post.getBody() != null && post.getBody().toLowerCase(Locale.ROOT).contains(query))
-                .filter(post -> tag == null || post.getTags().stream().anyMatch(item -> item.getId().equals(tag)))
-                .sorted(postComparator(sort))
-                .toList();
+        int pageSize = perPage == null ? 10 : perPage;
+        if (pageSize != 5 && pageSize != 10 && pageSize != 20) {
+            throw new IllegalArgumentException("每页数量仅支持 5、10 或 20");
+        }
+        int requestedPage = Math.max(0, page == null ? 0 : page - 1);
+        org.springframework.data.domain.Page<Post> result = posts.findLibraryPage(currentGroupId(model), kind,
+                fromTime, untilTime, tag, query, user.isAdmin(), user.getId(),
+                List.of("time", "likes", "views").contains(sort) ? sort : "time",
+                org.springframework.data.domain.PageRequest.of(requestedPage, pageSize));
+        List<Post> visiblePosts = result.getContent();
+        model.addAttribute("pageNumber", result.getNumber() + 1);
+        model.addAttribute("pageSize", pageSize);
+        model.addAttribute("totalPages", result.getTotalPages());
+        model.addAttribute("totalResults", result.getTotalElements());
+        model.addAttribute("pageSizes", List.of(5, 10, 20));
         model.addAttribute("posts", visiblePosts);
         model.addAttribute("postDates", visiblePosts.stream().collect(java.util.stream.Collectors.toMap(
                 Post::getId, this::postDateLabel)));
@@ -304,26 +358,18 @@ public class SiteController {
         return "posts";
     }
 
-    private Comparator<Post> postComparator(String sort) {
-        return switch (sort == null ? "time" : sort) {
-            case "likes" -> Comparator.comparingLong((Post post) -> postLikes.countByPost(post))
-                    .reversed().thenComparing(Post::getUpdatedAt, Comparator.nullsLast(Comparator.reverseOrder()));
-            case "views" -> Comparator.comparingLong(Post::getViewCount).reversed()
-                    .thenComparing(Post::getUpdatedAt, Comparator.nullsLast(Comparator.reverseOrder()));
-            default -> Comparator.comparing(Post::getUpdatedAt,
-                    Comparator.nullsLast(Comparator.reverseOrder()));
-        };
-    }
-
     @GetMapping("/posts/new")
     public String newPost(@RequestParam(defaultValue = "BLOG") Kind kind, Model model) {
         Post post = new Post();
         post.setKind(kind);
+        if (kind == Kind.DISCUSSION) {
+            post.setGroup((PlatformGroup) model.getAttribute("currentGroup"));
+        }
         post.setVisibility(Visibility.PUBLIC);
         model.addAttribute("post", post);
         model.addAttribute("selectedTagIds", List.of());
         model.addAttribute("tags", tags.findAll());
-        return "post-form";
+        return kind == Kind.DISCUSSION ? "discussion-form" : "post-form";
     }
 
     @GetMapping("/posts/{id}/edit")
@@ -344,7 +390,8 @@ public class SiteController {
             @RequestParam(required = false, defaultValue = "false") boolean imageOrderProvided,
             @RequestParam(required = false) List<String> imageOrder,
             @RequestParam(required = false) MultipartFile cover,
-            @RequestParam(required = false) List<MultipartFile> files)
+            @RequestParam(required = false) List<MultipartFile> files,
+            @RequestParam(required = false) Long groupId)
             throws IOException {
         User user = current(auth);
         if (kind == null) {
@@ -353,6 +400,13 @@ public class SiteController {
         Post post = id == null ? new Post() : service.ownedPost(user, id);
         if (id != null && post.getKind() != kind) {
             throw new IllegalArgumentException("内容类型无效");
+        }
+        if (kind == Kind.DISCUSSION) {
+            if (groupId == null || body == null || body.isBlank()) {
+                throw new IllegalArgumentException("请选择群组并填写帖子正文");
+            }
+            post.setGroup(groups.findById(groupId).orElseThrow());
+            visibility = Visibility.PUBLIC;
         }
         boolean hasCover = cover != null && !cover.isEmpty();
         if (hasCover && kind != Kind.VIDEO) {
@@ -363,7 +417,23 @@ public class SiteController {
         boolean coverGenerationFailed = false;
         try {
             List<MultipartFile> incoming = files == null ? List.of() : files.stream().filter(file -> !file.isEmpty()).toList();
-            if (kind == Kind.BLOG) {
+            if (kind == Kind.DISCUSSION) {
+                if (incoming.size() > 9) throw new IllegalArgumentException("帖子最多上传9张图片");
+                List<String> keys = new ArrayList<>();
+                List<String> types = new ArrayList<>();
+                for (MultipartFile file : incoming) {
+                    if (file.getContentType() == null || !file.getContentType().startsWith("image/")) {
+                        throw new IllegalArgumentException("帖子仅支持上传图片");
+                    }
+                    FileStore.Stored saved = this.files.save(file, "image");
+                    uploaded.add(saved);
+                    keys.add(saved.key());
+                    types.add(saved.type());
+                }
+                post.setOrderedImageLists(keys, types);
+                post.setFileKey(null);
+                post.setFileType(null);
+            } else if (kind == Kind.BLOG) {
                 List<String> originalKeys = new ArrayList<>(post.getImageKeys());
                 List<String> originalTypes = new ArrayList<>(post.getImageTypes());
                 List<String> order = new ArrayList<>();
@@ -460,7 +530,12 @@ public class SiteController {
                         .warn("清理已替换的媒体文件失败: {}", removedFileKey, e);
             }
         }
-        return "redirect:/posts/" + post.getId() + "?published" + (coverGenerationFailed ? "&coverWarning" : "");
+        String returnPath = switch (kind) {
+            case DISCUSSION -> "/recommended?published";
+            case VIDEO -> "/posts?kind=VIDEO&published";
+            case BLOG -> "/posts?kind=BLOG&published";
+        };
+        return "redirect:" + returnPath + (coverGenerationFailed ? "&coverWarning" : "");
     }
 
     @GetMapping("/posts/{id}")
@@ -654,6 +729,7 @@ public class SiteController {
         model.addAttribute("pending", pending);
         model.addAttribute("pendingBlogs", pending.stream().filter(post -> post.getKind() == Kind.BLOG).toList());
         model.addAttribute("pendingVideos", pending.stream().filter(post -> post.getKind() == Kind.VIDEO).toList());
+        model.addAttribute("pendingDiscussions", pending.stream().filter(post -> post.getKind() == Kind.DISCUSSION).toList());
         String normalizedTagQuery = tagQuery == null ? "" : tagQuery.trim().toLowerCase(Locale.ROOT);
         model.addAttribute("tags", tags.findAll().stream()
                 .filter(tag -> normalizedTagQuery.isEmpty() || tag.getName().toLowerCase(Locale.ROOT).contains(normalizedTagQuery)).toList());
@@ -790,16 +866,25 @@ public class SiteController {
 
     @PostMapping("/admin/groups/{id}/edit")
     public String editGroup(@PathVariable Long id, @RequestParam String name,
-            @RequestParam(required = false) String description) {
-        PlatformGroup group = groups.findById(id).orElseThrow();
+            @RequestParam(required = false) String description,
+            org.springframework.web.servlet.mvc.support.RedirectAttributes redirect) {
+        PlatformGroup group = groups.findById(id).orElse(null);
+        if (group == null) {
+            redirect.addFlashAttribute("groupEditError", "该群组已不存在，请刷新后重试。");
+            return "redirect:/admin?tab=groups-tab";
+        }
         name = name.trim();
+        String cleanDescription = description == null || description.isBlank() ? null : description.trim();
         if (name.isEmpty() || name.length() > 50
+                || (cleanDescription != null && cleanDescription.length() > 200)
                 || (groups.existsByName(name) && !group.getName().equals(name))) {
-            throw new IllegalArgumentException("群组名称无效或已存在");
+            redirect.addFlashAttribute("groupEditError", "群组名称需为 1–50 字、简介不超过 200 字，且名称不能重复。已保留原设置，请修改后重试。");
+            return "redirect:/admin?tab=groups-tab";
         }
         group.setName(name);
-        group.setDescription(description == null || description.isBlank() ? null : description.trim());
+        group.setDescription(cleanDescription);
         groups.save(group);
+        redirect.addFlashAttribute("groupEditSuccess", "群组信息已更新。");
         return "redirect:/admin?tab=groups-tab";
     }
 

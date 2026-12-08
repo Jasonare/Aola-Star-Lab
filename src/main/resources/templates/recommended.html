@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="zh-CN" xmlns:th="http://www.thymeleaf.org">
+    <head th:replace="~{layout :: head('推荐帖子')}"></head>
+    <body>
+        <nav th:replace="~{layout :: nav}"></nav>
+        <main class="recommended-page">
+            <div class="page-heading">
+                <div><p class="eyebrow">COMMUNITY FEED</p><h1>推荐帖子</h1><p class="muted">看看各个群组正在聊些什么。</p></div>
+                <div class="actions"><a class="btn" th:href="@{/posts/new(kind='DISCUSSION')}"><i class="fa fa-pencil-square-o" aria-hidden="true"></i> 发帖</a></div>
+            </div>
+            <p class="success-banner" th:if="${param.published}">帖子已提交，审核通过后将出现在推荐列表中。</p>
+            <section class="recommended-feed" aria-label="帖子列表">
+                <div id="feed-cards" th:fragment="feedCards" th:attr="data-cursor=${nextCursor},data-has-more=${feedHasMore}">
+                    <article class="feed-card" th:each="p : ${feedPosts}">
+                        <div class="feed-source"><span class="feed-group-mark" aria-hidden="true">✦</span><span><strong th:text="${p.group.name}"></strong><small th:text="|本群 ${feedGroupCounts[p.id]} 篇帖子|"></small></span></div>
+                        <a class="feed-card-main" th:href="@{/posts/{id}(id=${p.id})}">
+                            <h2 th:text="${p.title}"></h2><p class="feed-summary" th:text="${feedSummaries[p.id]}"></p>
+                            <img class="feed-image" th:if="${!#lists.isEmpty(p.imageKeys)}" th:src="@{/posts/{id}/images/0(id=${p.id})}" alt="帖子首张图片" loading="lazy" decoding="async">
+                        </a>
+                        <div class="feed-card-footer">
+                            <span class="feed-activity" th:text="${#temporals.format(feedActivity[p.id], 'yyyy-MM-dd HH:mm')}"></span>
+                            <form class="feed-like-form" th:action="@{/posts/{id}/like(id=${p.id})}" method="post">
+                                <button class="feed-action feed-like-button" type="submit" th:attr="aria-label=|点赞，当前 ${feedLikeCounts[p.id]} 个赞|"><i class="fa fa-thumbs-o-up" aria-hidden="true"></i><span th:text="|${feedLikeCounts[p.id]} 点赞|"></span></button>
+                            </form>
+                            <a class="feed-action" th:href="@{/posts/{id}(id=${p.id})} + '#comments'" aria-label="查看评论并参与讨论"><i class="fa fa-commenting-o" aria-hidden="true"></i><span th:text="|${feedCommentCounts[p.id]} 评论|"></span></a>
+                        </div>
+                    </article>
+                    <p class="empty" th:if="${#lists.isEmpty(feedPosts)}">还没有已审核的帖子，来发第一篇吧。</p>
+                </div>
+                <p id="feed-status" class="feed-status" role="status" aria-live="polite" th:text="${feedHasMore ? '继续向下滚动，加载更多帖子' : ''}"></p>
+                <button id="feed-retry" type="button" hidden>重试加载</button>
+                <div id="feed-sentinel" aria-hidden="true"></div>
+            </section>
+        </main>
+        <script th:inline="javascript">
+            (() => {
+                const list = document.getElementById('feed-cards');
+                const sentinel = document.getElementById('feed-sentinel');
+                const status = document.getElementById('feed-status');
+                if (!list || !sentinel || !status) return;
+                const retry = document.getElementById('feed-retry');
+                let loading = false;
+                const observer = 'IntersectionObserver' in window ? new IntersectionObserver(entries => {
+                    if (entries.some(entry => entry.isIntersecting)) loadNext();
+                }, {rootMargin: '160px 0px'}) : null;
+                async function loadNext() {
+                    if (loading || list.dataset.hasMore !== 'true') return;
+                    loading = true;
+                    observer?.unobserve(sentinel);
+                    retry.hidden = true;
+                    status.textContent = '正在加载…';
+                    try {
+                        const url = new URL(/*[[@{/recommended/api}]]*/ '/recommended/api', window.location.href);
+                        url.searchParams.set('cursor', list.dataset.cursor || '');
+                        const response = await fetch(url, {headers: {'X-Requested-With': 'fetch'}});
+                        if (!response.ok) throw new Error('HTTP ' + response.status);
+                        const html = await response.text();
+                        const template = document.createElement('template');
+                        template.innerHTML = html;
+                        const next = template.content.querySelector('#feed-cards');
+                        if (!next) throw new Error('列表响应无效');
+                        next.querySelectorAll('.feed-card').forEach(card => list.appendChild(card));
+                        list.dataset.cursor = next.dataset.cursor || '';
+                        list.dataset.hasMore = next.dataset.hasMore || 'false';
+                        updateControls();
+                    } catch (error) {
+                        status.textContent = '加载失败，请稍后重试。';
+                        retry.textContent = '重试加载';
+                        retry.hidden = false;
+                    } finally { loading = false; }
+                }
+                function updateControls() {
+                    const more = list.dataset.hasMore === 'true';
+                    status.textContent = more && observer ? '继续向下滚动，加载更多帖子' : '';
+                    if (!more && list.querySelector('.feed-card')) status.textContent = '已显示全部帖子';
+                    if (more && observer) observer.observe(sentinel);
+                    retry.textContent = '加载更多';
+                    retry.hidden = !more || Boolean(observer);
+                }
+                retry.addEventListener('click', loadNext);
+                updateControls();
+            })();
+        </script>
+    </body>
+</html>

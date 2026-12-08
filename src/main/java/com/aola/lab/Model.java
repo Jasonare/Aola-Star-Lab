@@ -33,7 +33,7 @@ public class Model {
     }
 
     public enum Kind {
-        BLOG, VIDEO
+        BLOG, VIDEO, DISCUSSION
     }
 
     public enum FriendshipStatus {
@@ -81,7 +81,7 @@ public class Model {
         private LocalDateTime loggedAt = LocalDateTime.now();
     }
 
-    @Entity
+    @Entity(name = "Friendship")
     @Table(name = "friendship", uniqueConstraints = @UniqueConstraint(columnNames = {"low_user_id", "high_user_id"}))
     @Getter
     @Setter
