@@ -204,7 +204,7 @@ public class LabService {
         posts.save(p);
     }
 
-    public void comment(User user, Long postId, Long parentId, String body) {
+    public Comment comment(User user, Long postId, Long parentId, String body) {
         Post p = posts.findByIdForUpdate(postId).orElseThrow();
         if (!canView(user, p)) {
             throw new AccessDeniedException("无权访问");
@@ -228,6 +228,7 @@ public class LabService {
         c.setParent(parent);
         c.setBody(body.trim());
         comments.save(c);
+        return c;
     }
 
     public boolean toggleLike(User user, Long postId) {

@@ -245,8 +245,9 @@ public class FileStore {
                 "-filter_threads", "1", "-vf",
                 "scale=w='if(gte(iw,ih),min(854,iw),min(480,iw))':h='if(gte(iw,ih),min(480,ih),min(854,ih))'"
                         + ":force_original_aspect_ratio=decrease:force_divisible_by=2",
+                "-af", "aresample=async=1:first_pts=0",
                 "-c:v", "libx264", "-threads:v", "2", "-preset", "veryfast", "-crf", "27", "-pix_fmt", "yuv420p",
-                "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart", "-y", output.toString())
+                "-c:a", "aac", "-b:a", "96k", "-avoid_negative_ts", "make_zero", "-movflags", "+faststart", "-y", output.toString())
                 .redirectOutput(ProcessBuilder.Redirect.DISCARD)
                 .redirectError(ProcessBuilder.Redirect.DISCARD)
                 .start();

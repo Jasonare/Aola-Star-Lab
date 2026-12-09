@@ -630,6 +630,25 @@ public class SiteController {
         return "redirect:/posts/" + id;
     }
 
+    @PostMapping(value = "/posts/{id}/like", headers = "X-Post-Interaction=fragment", produces = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<?> likeAsync(Authentication auth, @PathVariable Long id) {
+        User user = current(auth);
+        Post post = service.visiblePost(user, id);
+        boolean liked = service.toggleLike(user, id);
+        return ResponseEntity.ok(java.util.Map.of("liked", liked, "likeCount", postLikes.countByPost(post)));
+    }
+
+    @PostMapping(value = "/posts/{id}/comments", headers = "X-Post-Interaction=fragment", produces = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<?> commentAsync(Authentication auth, @PathVariable Long id,
+            @RequestParam(required = false) Long parentId, @RequestParam String body) {
+        User user = current(auth);
+        Post post = service.visiblePost(user, id);
+        Comment comment = service.comment(user, id, parentId, body);
+        return ResponseEntity.ok(java.util.Map.of("id", comment.getId(), "parentId", parentId == null ? 0L : parentId,
+                "author", user.getUsername(), "body", comment.getBody(), "createdAt", comment.getCreatedAt().toString(),
+                "commentCount", comments.countByPost(post)));
+    }
+
     @PostMapping("/posts/{id}/delete")
     public String deletePost(Authentication auth, @PathVariable Long id) {
         Kind kind = service.deletePost(current(auth), id);

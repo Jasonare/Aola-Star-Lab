@@ -319,6 +319,23 @@ class ApplicationTest {
         }
     }
 
+    @Test
+    void asyncPostInteractionsReturnStateAndKeepPageRenderedInPlace() throws Exception {
+        Post post = createPost(Review.APPROVED, Visibility.PUBLIC);
+        String detail = mvc.perform(get("/posts/{id}", post.getId()).with(user("other").roles("USER")))
+                .andExpect(status().isOk())
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("class=\"like-form\"")))
+                .andReturn().getResponse().getContentAsString();
+        assertThat(detail.indexOf("class=\"post-engagement\"")).isGreaterThan(detail.indexOf("内容"));
+        mvc.perform(post("/posts/{id}/like", post.getId()).with(user("other").roles("USER")).with(csrf())
+                        .header("X-Post-Interaction", "fragment"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.liked").value(true)).andExpect(jsonPath("$.likeCount").value(1));
+        mvc.perform(post("/posts/{id}/comments", post.getId()).with(user("other").roles("USER")).with(csrf())
+                        .header("X-Post-Interaction", "fragment").param("body", "不刷新页面的评论"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.author").value("other"))
+                .andExpect(jsonPath("$.body").value("不刷新页面的评论")).andExpect(jsonPath("$.commentCount").value(1));
+    }
+
     private Post createPost(Review status, Visibility visibility) {
         Post p = new Post();
         p.setAuthor(author);
