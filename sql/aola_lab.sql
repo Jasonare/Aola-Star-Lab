@@ -80,6 +80,7 @@ CREATE TABLE `posts` (
     `cover_type` VARCHAR(100),
     `ordered_images` TEXT,
     `view_count` BIGINT NOT NULL DEFAULT 0,
+    `recommended_pinned` BIT NOT NULL DEFAULT 0,
     `group_id` BIGINT,
     `created_at` DATETIME(6) NOT NULL,
     `updated_at` DATETIME(6) NOT NULL,

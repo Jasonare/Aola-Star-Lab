@@ -32,7 +32,7 @@ public class Repositories {
         Optional<User> findByUsername(String username);
 
         @Lock(LockModeType.PESSIMISTIC_WRITE)
-        @Query("select u from User u where u.id = :id")
+        @Query(value = "select * from app_users where id = :id", nativeQuery = true)
         Optional<User> findByIdForUpdate(@Param("id") Long id);
 
         boolean existsByUsername(String username);
