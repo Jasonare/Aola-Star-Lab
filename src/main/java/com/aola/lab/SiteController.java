@@ -203,11 +203,6 @@ public class SiteController {
     public String dashboard(Authentication auth, jakarta.servlet.http.HttpServletRequest request, Model model) {
         User user = current(auth);
         Long gid = currentGroupId(model);
-        jakarta.servlet.http.HttpSession session = request.getSession(false);
-        if (session != null && Boolean.TRUE.equals(session.getAttribute("showLoginWelcome"))) {
-            model.addAttribute("showLoginWelcome", true);
-            session.removeAttribute("showLoginWelcome");
-        }
         model.addAttribute("blogCount", posts.countByAuthorAndKindAndGroup(user, Kind.BLOG, gid));
         model.addAttribute("videoCount", posts.countByAuthorAndKindAndGroup(user, Kind.VIDEO, gid));
         model.addAttribute("totalViews", posts.findByAuthorAndKindOrderByUpdatedAtDesc(user, Kind.BLOG).stream()
@@ -235,8 +230,17 @@ public class SiteController {
     }
 
     @GetMapping("/recommended")
-    public String recommended(@RequestParam(required = false) String cursor, Model model) {
+    public String recommended(Authentication auth, @RequestParam(required = false) String cursor,
+            jakarta.servlet.http.HttpServletRequest request, Model model) {
         populateFeed(cursor, model);
+        User user = current(auth);
+        model.addAttribute("isAdmin", user.isAdmin());
+        model.addAttribute("currentUserId", user.getId());
+        jakarta.servlet.http.HttpSession session = request.getSession(false);
+        if (session != null && Boolean.TRUE.equals(session.getAttribute("showLoginWelcome"))) {
+            model.addAttribute("showLoginWelcome", true);
+            session.removeAttribute("showLoginWelcome");
+        }
         return "recommended";
     }
 
@@ -245,9 +249,18 @@ public class SiteController {
                 (entry.getPost().getId() + ":" + entry.getActivity()).getBytes(StandardCharsets.UTF_8));
     }
 
+    @PostMapping("/recommended/{id}/pin")
+    public String toggleRecommendedPin(Authentication auth, @PathVariable Long id) {
+        service.toggleRecommendedPin(current(auth), id);
+        return "redirect:/recommended";
+    }
+
     @GetMapping("/recommended/api")
-    public String recommendedBatch(@RequestParam(required = false) String cursor, Model model) {
+    public String recommendedBatch(Authentication auth, @RequestParam(required = false) String cursor, Model model) {
         populateFeed(cursor, model);
+        User user = current(auth);
+        model.addAttribute("isAdmin", user.isAdmin());
+        model.addAttribute("currentUserId", user.getId());
         return "recommended :: feedCards";
     }
 
@@ -264,9 +277,23 @@ public class SiteController {
                 throw new IllegalArgumentException("帖子列表游标无效");
             }
         }
+        int pageSize = 5;
+        List<Post> pinnedPosts = posts.findByRecommendedPinnedTrueAndKindOrderByIdAsc(Kind.DISCUSSION).stream()
+                .filter(post -> post.getReview() == Review.APPROVED && post.getVisibility() == Visibility.PUBLIC
+                        && post.getGroup() != null)
+                .toList();
+        boolean firstBatch = before == null;
         List<Repositories.Posts.DiscussionEntry> entries = posts.findDiscussionFeed(Kind.DISCUSSION, before,
-                beforeId, org.springframework.data.domain.PageRequest.of(0, 6));
-        List<Post> feed = entries.stream().limit(5).map(Repositories.Posts.DiscussionEntry::getPost).toList();
+                beforeId, org.springframework.data.domain.PageRequest.of(0, pageSize + 1));
+        List<Post> feed = new ArrayList<>();
+        if (firstBatch) {
+            pinnedPosts.forEach(feed::add);
+        }
+        List<Repositories.Posts.DiscussionEntry> selectedEntries = entries.stream().limit(pageSize + 1L).toList();
+        selectedEntries.stream().limit(pageSize).map(Repositories.Posts.DiscussionEntry::getPost).forEach(feed::add);
+        boolean hasMore = selectedEntries.size() > pageSize;
+        Repositories.Posts.DiscussionEntry lastEntry = selectedEntries.isEmpty() ? null
+                : selectedEntries.get(Math.min(pageSize, selectedEntries.size()) - 1);
         model.addAttribute("feedPosts", feed);
         var feedImageUrls = new java.util.HashMap<Long, String>();
         for (Post post : feed) {
@@ -275,8 +302,16 @@ public class SiteController {
             }
         }
         model.addAttribute("feedImageUrls", feedImageUrls);
-        model.addAttribute("feedActivity", entries.stream().collect(java.util.stream.Collectors.toMap(
-                entry -> entry.getPost().getId(), Repositories.Posts.DiscussionEntry::getActivity)));
+        model.addAttribute("feedActivity", java.util.stream.Stream.concat(
+                entries.stream(), posts.findByRecommendedPinnedTrueAndKindOrderByIdAsc(Kind.DISCUSSION).stream()
+                        .map(post -> new Repositories.Posts.DiscussionEntry() {
+                            @Override
+                            public Post getPost() { return post; }
+                            @Override
+                            public LocalDateTime getActivity() { return post.getCreatedAt(); }
+                        }))
+                .collect(java.util.stream.Collectors.toMap(entry -> entry.getPost().getId(),
+                        Repositories.Posts.DiscussionEntry::getActivity, (first, second) -> first)));
         model.addAttribute("feedSummaries", feed.stream().collect(java.util.stream.Collectors.toMap(Post::getId, post -> {
             String body = post.getBody() == null ? "" : post.getBody().strip().replaceAll("\\s+", " ");
             return body.codePointCount(0, body.length()) > 50
@@ -288,8 +323,8 @@ public class SiteController {
                 comments::countByPost)));
         model.addAttribute("feedGroupCounts", feed.stream().collect(java.util.stream.Collectors.toMap(Post::getId,
                 post -> posts.countPublicDiscussions(Kind.DISCUSSION, post.getGroup().getId()))));
-        model.addAttribute("nextCursor", entries.size() > 5 ? feedCursor(entries.get(4)) : "");
-        model.addAttribute("feedHasMore", entries.size() > 5);
+        model.addAttribute("nextCursor", hasMore && lastEntry != null ? feedCursor(lastEntry) : "");
+        model.addAttribute("feedHasMore", hasMore);
     }
 
     @GetMapping("/chronicle")

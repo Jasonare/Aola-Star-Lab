@@ -9,10 +9,14 @@
                 <div class="actions"><a class="btn" th:href="@{/posts/new(kind='DISCUSSION')}"><i class="fa fa-pencil-square-o" aria-hidden="true"></i> 发帖</a></div>
             </div>
             <p class="success-banner" th:if="${param.published}">帖子已提交，审核通过后将出现在推荐列表中。</p>
+            <script th:if="${showLoginWelcome}">
+                alert("这里是Aola Star Lab，是一个奥拉星怀旧社区网站，目前包括发布文章、发布视频、资源下载等功能，后续会持续更新，感谢大家的支持！开发者：Jasonare");
+            </script>
             <section class="recommended-feed" aria-label="帖子列表">
                 <div id="feed-cards" th:fragment="feedCards" th:attr="data-cursor=${nextCursor},data-has-more=${feedHasMore}">
                     <article class="feed-card" th:each="p : ${feedPosts}">
                         <div class="feed-source">
+                            <span class="feed-pin-badge" th:if="${p.recommendedPinned}"><i class="fa fa-thumb-tack" aria-hidden="true"></i> 置顶</span>
                             <img class="feed-group-mark" th:if="${p.group.avatarKey != null}"
                                  th:src="@{/groups/{id}/avatar(id=${p.group.id})}" alt="" loading="lazy" decoding="async">
                             <span class="feed-group-mark" th:unless="${p.group.avatarKey != null}" aria-hidden="true">✦</span>

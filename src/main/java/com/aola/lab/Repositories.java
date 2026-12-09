@@ -31,6 +31,10 @@ public class Repositories {
     public interface Users extends JpaRepository<User, Long> {
         Optional<User> findByUsername(String username);
 
+        @Lock(LockModeType.PESSIMISTIC_WRITE)
+        @Query("select u from User u where u.id = :id")
+        Optional<User> findByIdForUpdate(@Param("id") Long id);
+
         boolean existsByUsername(String username);
     }
 
@@ -55,6 +59,12 @@ public class Repositories {
 
         List<Post> findAllByOrderByUpdatedAtDesc();
 
+        @Lock(LockModeType.PESSIMISTIC_WRITE)
+        @Query("select p from Post p where p.kind = com.aola.lab.Model.Kind.DISCUSSION and p.recommendedPinned = true")
+        List<Post> findPinnedDiscussionsForUpdate();
+
+        List<Post> findByRecommendedPinnedTrueAndKindOrderByIdAsc(Kind kind);
+
         String DISCUSSION_FILTER = " where p.kind = :kind and p.group is not null"
                 + " and p.review = com.aola.lab.Model.Review.APPROVED"
                 + " and p.visibility = com.aola.lab.Model.Visibility.PUBLIC";
@@ -66,6 +76,7 @@ public class Repositories {
         }
 
         @Query("select p as post, " + REPLY_TIME + " as activity from Post p" + DISCUSSION_FILTER
+                + " and p.recommendedPinned = false"
                 + " and (:before is null or " + REPLY_TIME + " < :before or (" + REPLY_TIME
                 + " = :before and p.id < :beforeId)) order by activity desc, p.id desc")
         List<DiscussionEntry> findDiscussionFeed(@Param("kind") Kind kind, @Param("before") LocalDateTime before,

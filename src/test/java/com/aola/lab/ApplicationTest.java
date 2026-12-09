@@ -327,6 +327,7 @@ class ApplicationTest {
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("class=\"like-form\"")))
                 .andReturn().getResponse().getContentAsString();
         assertThat(detail.indexOf("class=\"post-engagement\"")).isGreaterThan(detail.indexOf("内容"));
+        assertThat(detail).contains("name=\"_csrf\"");
         mvc.perform(post("/posts/{id}/like", post.getId()).with(user("other").roles("USER")).with(csrf())
                         .header("X-Post-Interaction", "fragment"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.liked").value(true)).andExpect(jsonPath("$.likeCount").value(1));

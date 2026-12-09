@@ -45,7 +45,7 @@ public class FileStore {
 
     private static final org.slf4j.Logger LOGGER = org.slf4j.LoggerFactory.getLogger(FileStore.class);
     private final java.util.concurrent.Semaphore coverSlots = new java.util.concurrent.Semaphore(2);
-    private static final long MAX_COMPRESSED_VIDEO_SIZE = 250L * 1024 * 1024;
+    private static final long MAX_COMPRESSED_VIDEO_SIZE = 500L * 1024 * 1024;
     private static final long MAX_ORIGINAL_VIDEO_SIZE = 5L * 1024 * 1024 * 1024;
     private final java.util.concurrent.Semaphore transcodeSlots = new java.util.concurrent.Semaphore(2);
 

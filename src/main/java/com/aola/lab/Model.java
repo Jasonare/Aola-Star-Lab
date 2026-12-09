@@ -167,6 +167,9 @@ public class Model {
         @Column(nullable = false)
         private long viewCount;
 
+        @Column(name = "recommended_pinned", nullable = false)
+        private boolean recommendedPinned;
+
         @ManyToOne
         @JoinColumn(name = "group_id")
         private PlatformGroup group;
