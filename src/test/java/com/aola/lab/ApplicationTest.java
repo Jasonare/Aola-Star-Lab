@@ -337,6 +337,39 @@ class ApplicationTest {
                 .andExpect(jsonPath("$.body").value("不刷新页面的评论")).andExpect(jsonPath("$.commentCount").value(1));
     }
 
+    @Test
+    void administratorCanPinAndUnpinDiscussionFromRecommendedFeed() throws Exception {
+        PlatformGroup group = new PlatformGroup();
+        group.setName("置顶测试群组");
+        Post discussion = createPost(Review.APPROVED, Visibility.PUBLIC);
+        discussion.setKind(Kind.DISCUSSION);
+        discussion.setGroup(groups.save(group));
+        posts.saveAndFlush(discussion);
+
+        var administrator = user(admin.getUsername()).roles("ADMIN");
+        var reader = user(other.getUsername()).roles("USER");
+        String pinUrl = "/recommended/" + discussion.getId() + "/pin";
+        mvc.perform(get("/recommended").with(administrator))
+                .andExpect(status().isOk())
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("action=\"" + pinUrl + "\"")))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("aria-label=\"置顶帖子\"")));
+        mvc.perform(get("/recommended").with(reader))
+                .andExpect(status().isOk())
+                .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString(pinUrl))));
+        mvc.perform(post(pinUrl).with(reader).with(csrf())).andExpect(status().isForbidden());
+        mvc.perform(post(pinUrl).with(administrator)).andExpect(status().isForbidden());
+        mvc.perform(post(pinUrl).with(administrator).with(csrf()))
+                .andExpect(status().is3xxRedirection())
+                .andExpect(header().string("Location", "/recommended"));
+        assertThat(posts.findById(discussion.getId()).orElseThrow().isRecommendedPinned()).isTrue();
+        mvc.perform(get("/recommended").with(administrator))
+                .andExpect(status().isOk())
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("aria-label=\"取消帖子置顶\"")))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("class=\"feed-pin-badge\"")));
+        mvc.perform(post(pinUrl).with(administrator).with(csrf())).andExpect(status().is3xxRedirection());
+        assertThat(posts.findById(discussion.getId()).orElseThrow().isRecommendedPinned()).isFalse();
+    }
+
     private Post createPost(Review status, Visibility visibility) {
         Post p = new Post();
         p.setAuthor(author);
@@ -480,11 +513,11 @@ class ApplicationTest {
         org.springframework.mock.web.MockHttpSession session =
                 (org.springframework.mock.web.MockHttpSession) loginResult.getRequest().getSession(false);
         assertThat(session.getAttribute("showLoginWelcome")).isEqualTo(true);
-        mvc.perform(get("/").session(session))
+        mvc.perform(get("/recommended").session(session))
                 .andExpect(status().isOk())
                 .andExpect(content().string(org.hamcrest.Matchers.containsString(
                         "这里是Aola Star Lab，是一个奥拉星怀旧社区网站，目前包括发布文章、发布视频、资源下载等功能，后续会持续更新，感谢大家的支持！开发者：Jasonare")));
-        mvc.perform(get("/").session(session))
+        mvc.perform(get("/recommended").session(session))
                 .andExpect(status().isOk())
                 .andExpect(content().string(org.hamcrest.Matchers.not(
                         org.hamcrest.Matchers.containsString("alert(\"这里是Aola Star Lab"))));

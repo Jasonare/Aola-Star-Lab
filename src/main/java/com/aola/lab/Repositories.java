@@ -31,8 +31,7 @@ public class Repositories {
     public interface Users extends JpaRepository<User, Long> {
         Optional<User> findByUsername(String username);
 
-        @Lock(LockModeType.PESSIMISTIC_WRITE)
-        @Query(value = "select * from app_users where id = :id", nativeQuery = true)
+        @Query(value = "select * from app_users where id = :id for update", nativeQuery = true)
         Optional<User> findByIdForUpdate(@Param("id") Long id);
 
         boolean existsByUsername(String username);

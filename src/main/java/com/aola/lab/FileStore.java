@@ -255,7 +255,7 @@ public class FileStore {
 
     private void checkCompressedVideoSize(Path output) throws IOException {
         if (Files.size(output) > MAX_COMPRESSED_VIDEO_SIZE) {
-            throw new IllegalArgumentException("压缩后的视频超过250MB，请缩短视频后重试");
+            throw new IllegalArgumentException("压缩后的视频超过500MB，请缩短视频后重试");
         }
     }
 

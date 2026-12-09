@@ -36,6 +36,10 @@
                                 <button class="feed-action feed-like-button" type="submit" th:attr="aria-label=|点赞，当前 ${feedLikeCounts[p.id]} 个赞|"><i class="fa fa-thumbs-o-up" aria-hidden="true"></i><span th:text="|${feedLikeCounts[p.id]} 点赞|"></span></button>
                             </form>
                             <a class="feed-action" th:href="@{/posts/{id}(id=${p.id})} + '#comments'" aria-label="查看评论并参与讨论"><i class="fa fa-commenting-o" aria-hidden="true"></i><span th:text="|${feedCommentCounts[p.id]} 评论|"></span></a>
+                            <form class="feed-pin-form" th:if="${isAdmin}" th:action="@{/recommended/{id}/pin(id=${p.id})}" method="post">
+                                <input type="hidden" name="_csrf" th:value="${_csrf.token}">
+                                <button class="feed-action" type="submit" th:attr="aria-label=${p.recommendedPinned ? '取消帖子置顶' : '置顶帖子'}"><i class="fa fa-thumb-tack" aria-hidden="true"></i><span th:text="${p.recommendedPinned ? '取消置顶' : '置顶'}"></span></button>
+                            </form>
                         </div>
                     </article>
                     <p class="empty" th:if="${#lists.isEmpty(feedPosts)}">还没有已审核的帖子，来发第一篇吧。</p>

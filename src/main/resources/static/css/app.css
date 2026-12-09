@@ -652,7 +652,7 @@ dialog:not(.article-lightbox) { background: var(--surface); color: var(--ink); b
 .feed-image { display: block; width: min(100%, 420px); max-height: 300px; object-fit: cover; border-radius: 8px; }
 .feed-card-footer { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 20px; padding-top: 12px; border-top: 1px solid var(--line); }
 .feed-activity { margin-right: auto; }
-.feed-like-form { margin: 0; }
+.feed-like-form, .feed-pin-form { margin: 0; }
 .feed-action, .feed-like-button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); color: var(--ink-soft); font-size: .85rem; }
 .feed-action:hover { background: var(--cyan-soft); color: var(--cyan-dark); }
 .feed-status { margin: 0; text-align: center; }

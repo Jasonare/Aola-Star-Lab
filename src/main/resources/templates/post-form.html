@@ -4,7 +4,7 @@
     <body>
         <nav th:replace="~{layout :: nav}"></nav>
         <main>
-            <div class="page-heading"><div><p class="eyebrow">创作台</p><h1 th:text="${post.kind.name() == 'BLOG' ? '发布文章' : '发布视频'}"></h1><p class="muted" th:text="${post.kind.name() == 'BLOG' ? '上传最多9张图片，发布前可预览。' : '上传一个 MP4 视频，服务器会先压缩到不超过 480P；250MB 限制按压缩后的文件计算。未选封面时系统会尝试提取首帧。'}"></p></div></div>
+            <div class="page-heading"><div><p class="eyebrow">创作台</p><h1 th:text="${post.kind.name() == 'BLOG' ? '发布文章' : '发布视频'}"></h1><p class="muted" th:text="${post.kind.name() == 'BLOG' ? '上传最多9张图片，发布前可预览。' : '上传一个 MP4 视频，服务器会先压缩到不超过 480P；500MB 限制按压缩后的文件计算。未选封面时系统会尝试提取首帧。'}"></p></div></div>
             <section class="editor-panel">
                 <form th:action="@{/posts/save(_csrf=${_csrf.token})}" method="post" enctype="multipart/form-data">
                     <input type="hidden" name="id" th:value="${post.id}">                    <input type="hidden" name="kind" th:value="${post.kind}">

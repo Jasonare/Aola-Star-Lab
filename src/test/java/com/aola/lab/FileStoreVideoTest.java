@@ -24,7 +24,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class FileStoreVideoTest {
-    private static final long LIMIT = 250L * 1024 * 1024;
+    private static final long LIMIT = 500L * 1024 * 1024;
     private static final byte[] MP4_BOXES = {0, 0, 0, 16, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm', 1, 2, 3, 4,
             0, 0, 0, 9, 'm', 'd', 'a', 't', 5, 0, 0, 0, 8, 'm', 'o', 'o', 'v'};
 
@@ -37,7 +37,7 @@ class FileStoreVideoTest {
     }
 
     @Test
-    void originalAbove250MbIsAcceptedWhenOutputFits() throws Exception {
+    void originalAbove500MbIsAcceptedWhenOutputFits() throws Exception {
         Path original = directory.resolve("original.mp4");
         try (var file = new RandomAccessFile(original.toFile(), "rw")) {
             file.write(MP4_BOXES);
@@ -75,6 +75,7 @@ class FileStoreVideoTest {
     void oversizedOutputStopsActiveTranscodeAndLeavesNoFiles() throws Exception {
         FileStore store = spy(store());
         Process process = mock(Process.class);
+        when(process.waitFor(500, TimeUnit.MILLISECONDS)).thenReturn(false, true);
         when(process.isAlive()).thenReturn(true);
         when(process.destroyForcibly()).thenReturn(process);
         when(process.onExit()).thenReturn(java.util.concurrent.CompletableFuture.completedFuture(process));
@@ -87,7 +88,7 @@ class FileStoreVideoTest {
 
         var original = new MockMultipartFile("files", "original.mp4", "video/mp4", MP4_BOXES);
         assertThatThrownBy(() -> store.save(original, "video"))
-                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("压缩后的视频超过250MB");
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("压缩后的视频超过500MB");
         verify(process).destroyForcibly();
         assertThat(directory.resolve("videos").toFile().list()).isEmpty();
     }
