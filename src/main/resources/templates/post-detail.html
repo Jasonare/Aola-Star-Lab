@@ -12,8 +12,19 @@
                 <a class="btn btn-secondary btn-sm" th:href="@{/}">返回工作台</a>
             </div>
             <article>
-                <h1 th:text="${post.title}">
-                </h1>
+                <h1 th:text="${post.title}"></h1>
+                <div class="post-share" th:with="sharePath=${'/posts/' + post.id}">
+                    <a class="btn btn-secondary post-share-qq"
+                       th:if="${post.review.name() == 'APPROVED' and post.visibility.name() == 'PUBLIC'}"
+                       th:href="@{https://connect.qq.com/widget/shareqq/index.html(url=${sharePath},title=${post.title},summary=${post.kind.name() == 'DISCUSSION' ? '帖子' : post.kind.name() == 'VIDEO' ? '视频' : '文章'})}"
+                       target="_blank" rel="noopener noreferrer">
+                        <i class="fa fa-share-alt" aria-hidden="true"></i> 转发到 QQ
+                    </a>
+                    <button class="btn btn-secondary" type="button" data-copy-post-link
+                            th:attr="data-copy-link=@{/posts/{id}(id=${post.id})}">复制链接</button>
+                    <span class="muted post-share-note" th:if="${post.review.name() != 'APPROVED' or post.visibility.name() != 'PUBLIC'}">内容审核通过且公开后，可分享到社交平台；目前仍可复制链接。</span>
+                </div>
+                <p class="post-copy-status" role="status" hidden></p>
                 <p class="post-meta">
                     作者：<span th:text="${post.author.username}"></span><span class="dot-sep">·</span><span th:text="${post.review}"></span><span class="dot-sep">·</span>可见范围：<span th:text="${post.visibility}"></span><span class="dot-sep">·</span><span th:text="${postDateLabel}"></span>
                 </p>
@@ -78,6 +89,25 @@
             </section>
         </main>
         <script>
+            (() => {
+                const copyLink = document.querySelector('[data-copy-post-link]');
+                const copyStatus = document.querySelector('.post-copy-status');
+                const showCopyStatus = text => {
+                    if (!copyStatus) return;
+                    copyStatus.textContent = text;
+                    copyStatus.hidden = false;
+                    window.setTimeout(() => { copyStatus.hidden = true; }, 3200);
+                };
+                copyLink?.addEventListener('click', async () => {
+                    const link = new URL(copyLink.dataset.copyLink, window.location.href).href;
+                    try {
+                        await navigator.clipboard.writeText(link);
+                        showCopyStatus('链接已复制，可粘贴给好友。');
+                    } catch (error) {
+                        showCopyStatus('未能自动复制，请手动复制当前页面地址。');
+                    }
+                });
+            })();
             (() => {
                 const dialog = document.getElementById('article-lightbox');
                 if (!dialog || typeof dialog.showModal !== 'function') return;

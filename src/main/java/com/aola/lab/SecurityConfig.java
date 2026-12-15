@@ -82,14 +82,28 @@ public class SecurityConfig {
                         "/guides/api/content/*").hasRole("ADMIN")
                 .requestMatchers(HttpMethod.POST, "/guides/api/images").hasRole("ADMIN")
                 .anyRequest().authenticated())
-                .exceptionHandling(exceptions -> exceptions.authenticationEntryPoint((request, response, exception) -> {
-                    if (request.getRequestURI().equals(request.getContextPath() + "/chronicle/api")) {
-                        response.setStatus(jakarta.servlet.http.HttpServletResponse.SC_UNAUTHORIZED);
-                    } else {
-                        new org.springframework.security.web.authentication.LoginUrlAuthenticationEntryPoint("/login")
-                                .commence(request, response, exception);
-                    }
-                }))
+                .exceptionHandling(exceptions -> exceptions
+                        .authenticationEntryPoint((request, response, exception) -> {
+                            String apiPath = request.getRequestURI().substring(request.getContextPath().length());
+                            if (apiPath.equals("/chronicle/api") || apiPath.equals("/messages") || apiPath.startsWith("/messages/")) {
+                                response.setStatus(jakarta.servlet.http.HttpServletResponse.SC_UNAUTHORIZED);
+                                response.setContentType("application/json;charset=UTF-8");
+                                response.getWriter().write("{\"message\":\"登录状态已失效，请重新登录。\"}");
+                            } else {
+                                new org.springframework.security.web.authentication.LoginUrlAuthenticationEntryPoint("/login")
+                                        .commence(request, response, exception);
+                            }
+                        })
+                        .accessDeniedHandler((request, response, exception) -> {
+                            String apiPath = request.getRequestURI().substring(request.getContextPath().length());
+                            if (!apiPath.equals("/messages") && !apiPath.startsWith("/messages/")) {
+                                response.setStatus(jakarta.servlet.http.HttpServletResponse.SC_FORBIDDEN);
+                                return;
+                            }
+                            response.setStatus(jakarta.servlet.http.HttpServletResponse.SC_FORBIDDEN);
+                            response.setContentType("application/json;charset=UTF-8");
+                            response.getWriter().write("{\"message\":\"请求校验失败，请刷新页面后重试。\"}");
+                        }))
                 .formLogin(form -> form.loginPage("/login").authenticationDetailsSource(detailsSource)
                 .successHandler((request, response, auth) -> {
                     User user = users.findByUsername(auth.getName()).orElseThrow();

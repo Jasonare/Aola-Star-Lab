@@ -137,6 +137,35 @@ public class Repositories {
         long countByPostAuthor(User author);
     }
 
+    public interface InteractionNotifications extends JpaRepository<com.aola.lab.Model.InteractionNotification, Long> {
+        long countByRecipientAndReadAtIsNull(User recipient);
+
+        long countByRecipientAndTypeAndReadAtIsNull(User recipient,
+                com.aola.lab.Model.InteractionNotification.Type type);
+
+        @org.springframework.data.jpa.repository.Query("select n from InteractionNotification n "
+                + "join fetch n.actor join fetch n.post left join fetch n.comment "
+                + "where n.recipient = :recipient and n.type = :type order by n.id desc")
+        java.util.List<com.aola.lab.Model.InteractionNotification> findInbox(@Param("recipient") User recipient,
+                @Param("type") com.aola.lab.Model.InteractionNotification.Type type,
+                org.springframework.data.domain.Pageable limit);
+
+        java.util.Optional<com.aola.lab.Model.InteractionNotification> findByIdAndRecipient(Long id, User recipient);
+
+        @Query("select n.id from InteractionNotification n "
+                + "where n.recipient = :recipient and n.type = :type and n.readAt is null order by n.id")
+        List<Long> findIdsForRecipientAndType(@Param("recipient") User recipient,
+                @Param("type") com.aola.lab.Model.InteractionNotification.Type type);
+
+        @Modifying
+        @Query("delete from InteractionNotification n where n.post.id = :postId")
+        void deleteForPost(@Param("postId") Long postId);
+
+        @Modifying
+        @Query("delete from InteractionNotification n where n.comment.id = :commentId")
+        void deleteForComment(@Param("commentId") Long commentId);
+    }
+
     public interface Folders extends JpaRepository<Folder, Long> {
         boolean existsByName(String name);
 

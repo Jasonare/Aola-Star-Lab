@@ -16,6 +16,7 @@ import com.aola.lab.Model.User;
 import com.aola.lab.Model.Visibility;
 import com.aola.lab.Repositories.Comments;
 import com.aola.lab.Repositories.Friendships;
+import com.aola.lab.Repositories.InteractionNotifications;
 import com.aola.lab.Repositories.PostLikes;
 import com.aola.lab.Repositories.Posts;
 import com.aola.lab.Repositories.Tags;
@@ -34,18 +35,23 @@ public class LabService {
     private final Tags tags;
     private final Comments comments;
     private final PostLikes postLikes;
+    private final NotificationService notificationService;
+    private final InteractionNotifications interactionNotifications;
     private final PasswordEncoder encoder;
     private final FileStore files;
     private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(LabService.class);
 
     public LabService(Users users, Friendships friendships, Posts posts, Tags tags, Comments comments,
-            PostLikes postLikes, PasswordEncoder encoder, FileStore files) {
+            PostLikes postLikes, NotificationService notificationService,
+            InteractionNotifications interactionNotifications, PasswordEncoder encoder, FileStore files) {
         this.users = users;
         this.friendships = friendships;
         this.posts = posts;
         this.tags = tags;
         this.comments = comments;
         this.postLikes = postLikes;
+        this.notificationService = notificationService;
+        this.interactionNotifications = interactionNotifications;
         this.encoder = encoder;
         this.files = files;
     }
@@ -228,6 +234,13 @@ public class LabService {
         c.setParent(parent);
         c.setBody(body.trim());
         comments.save(c);
+        User owner = p.getAuthor();
+        if (parent == null) {
+            notificationService.comment(p, owner, user, c);
+        } else {
+            User originalAuthor = parent.getAuthor();
+            notificationService.comment(p, originalAuthor, user, c);
+        }
     }
 
     public boolean toggleLike(User user, Long postId) {
@@ -243,6 +256,7 @@ public class LabService {
             postLikes.delete(existing.get());
             return false;
         }
+        notificationService.like(post, post.getAuthor(), user);
         PostLike like = new PostLike();
         like.setPost(post);
         like.setUser(user);
@@ -262,6 +276,7 @@ public class LabService {
         if (post.getCoverKey() != null) {
             keys.add(post.getCoverKey());
         }
+        interactionNotifications.deleteForPost(id);
         postLikes.deleteForPost(id);
         comments.deleteRepliesForPost(id);
         comments.deleteRootsForPost(id);

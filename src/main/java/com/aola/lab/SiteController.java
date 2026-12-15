@@ -2,6 +2,7 @@ package com.aola.lab;
 
 import com.aola.lab.Model.Comment;
 import com.aola.lab.Model.Folder;
+import com.aola.lab.Model.InteractionNotification;
 import com.aola.lab.Model.Kind;
 import com.aola.lab.Model.PlatformGroup;
 import com.aola.lab.Model.Post;
@@ -74,11 +75,12 @@ public class SiteController {
     private final Resources resources;
     private final Groups groups;
     private final FileStore files;
+    private final NotificationService notificationService;
     private final JdbcTemplate jdbc;
 
     public SiteController(LabService service, Users users, Logs logs, Friendships friends, Posts posts, Tags tags,
             Comments comments, PostLikes postLikes, Folders folders, Resources resources, Groups groups, FileStore files,
-            JdbcTemplate jdbc) {
+            NotificationService notificationService, JdbcTemplate jdbc) {
         this.service = service;
         this.users = users;
         this.logs = logs;
@@ -91,6 +93,7 @@ public class SiteController {
         this.resources = resources;
         this.groups = groups;
         this.files = files;
+        this.notificationService = notificationService;
         this.jdbc = jdbc;
     }
 
@@ -101,6 +104,15 @@ public class SiteController {
     @ModelAttribute("currentUser")
     public User currentUser(Authentication auth) {
         return auth == null || !auth.isAuthenticated() || auth.getName().equals("anonymousUser") ? null : current(auth);
+    }
+
+    @ModelAttribute("unreadNotifications")
+    public long unreadNotifications(Authentication auth, jakarta.servlet.http.HttpServletResponse response) {
+        if (auth == null || !auth.isAuthenticated() || "anonymousUser".equals(auth.getName())) {
+            return 0;
+        }
+        response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
+        return notificationService.unreadCount(current(auth));
     }
 
     @ModelAttribute("allGroups")
@@ -212,6 +224,29 @@ public class SiteController {
         model.addAttribute("recentComments", comments.findTop5ByPostAuthorOrderByCreatedAtDesc(user));
         model.addAttribute("logs", logs.findTop5ByUserOrderByLoggedAtDescIdDesc(user));
         return "dashboard";
+    }
+
+    @GetMapping("/messages")
+    public String notifications(Authentication auth, @RequestParam(required = false) String tab, Model model) {
+        var requested = "like".equals(tab)
+                ? InteractionNotification.Type.LIKE : InteractionNotification.Type.COMMENT;
+        model.addAttribute("activeNotificationTab", requested);
+        model.addAttribute("notificationItems", notificationService.inbox(current(auth), requested));
+        model.addAttribute("commentUnread", notificationService.badge(current(auth), InteractionNotification.Type.COMMENT));
+        model.addAttribute("likeUnread", notificationService.badge(current(auth), InteractionNotification.Type.LIKE));
+        return "messages";
+    }
+
+    @org.springframework.web.bind.annotation.ResponseBody
+    @PostMapping("/messages/{id}/read")
+    public java.util.Map<String, Long> confirmNotification(Authentication auth, @PathVariable Long id,
+            jakarta.servlet.http.HttpServletResponse response) {
+        response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
+        User viewer = current(auth);
+        long unread = notificationService.confirm(viewer, id);
+        return java.util.Map.of("unread", unread,
+                "commentUnread", notificationService.badge(viewer, InteractionNotification.Type.COMMENT),
+                "likeUnread", notificationService.badge(viewer, InteractionNotification.Type.LIKE));
     }
 
     @GetMapping("/recommended")
@@ -924,6 +959,20 @@ public class SiteController {
         jdbc.update("UPDATE resources SET group_id = NULL WHERE group_id = ?", id);
         groups.delete(group);
         return "redirect:/admin?tab=groups-tab";
+    }
+
+    @org.springframework.web.bind.annotation.ResponseBody
+    @PostMapping("/messages/read-all")
+    public java.util.Map<String, Object> confirmAllNotifications(Authentication auth,
+            @RequestParam(defaultValue = "comment") String tab, HttpServletResponse response) {
+        response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
+        User viewer = current(auth);
+        var type = "like".equals(tab)
+                ? InteractionNotification.Type.LIKE : InteractionNotification.Type.COMMENT;
+        long unread = notificationService.confirmAll(viewer, type);
+        return java.util.Map.of("unread", unread,
+                "commentUnread", notificationService.badge(viewer, InteractionNotification.Type.COMMENT),
+                "likeUnread", notificationService.badge(viewer, InteractionNotification.Type.LIKE));
     }
 
     @ExceptionHandler(IllegalArgumentException.class)

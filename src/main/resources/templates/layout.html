@@ -30,6 +30,7 @@
                         <a th:href="@{/posts(kind='BLOG')}">文章专区</a>
                         <a th:href="@{/posts(kind='VIDEO')}">视频专区</a>
                         <a th:href="@{/guides}">攻略专区</a>
+                        <a th:href="@{/messages}" class="message-nav-link">消息中心<span class="notification-badge" th:if="${unreadNotifications > 0}" th:text="${unreadNotifications}">1</span></a>
                         <a th:href="@{/resources}">资源中心</a>
                         <a th:href="@{/chronicle}">奥拉编年史</a>
                         <a th:if="${currentUser != null and currentUser.admin}" th:href="@{/admin}">管理中心</a>
@@ -83,6 +84,7 @@
                             </button>
                             <div class="user-dropdown-menu" id="user-dropdown-menu" role="menu">
                                 <a th:href="@{/}" role="menuitem" class="user-menu-item"><i class="fa fa-dashboard"></i> 工作台</a>
+                                <a th:href="@{/messages}" role="menuitem" class="user-menu-item message-nav-link">消息中心<span class="notification-badge" th:if="${unreadNotifications > 0}" th:text="${unreadNotifications}">1</span></a>
                                 <a th:href="@{/works}" role="menuitem" class="user-menu-item"><i class="fa fa-folder-open-o"></i> 个人作品</a>
                                 <a th:href="@{/profile}" role="menuitem" class="user-menu-item"><i class="fa fa-user-o"></i> 个人信息</a>
                                 <a th:href="@{/friends}" role="menuitem" class="user-menu-item"><i class="fa fa-users"></i> 奥拉伙伴</a>

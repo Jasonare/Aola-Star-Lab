@@ -275,6 +275,98 @@ class ApplicationTest {
         }
     }
 
+    @Test
+    void interactionsCreateManualReadNotificationsAndSharePublicDetails() throws Exception {
+        var owner = user("author").roles("USER");
+        var actor = user("other").roles("USER");
+        Post discussion = createPost(Review.APPROVED, Visibility.PUBLIC);
+        discussion.setKind(Kind.DISCUSSION);
+        discussion.setTitle("社区帖子");
+        discussion.setBody("值得分享的帖子");
+        Model.PlatformGroup group = new Model.PlatformGroup();
+        group.setName("消息群组");
+        discussion.setGroup(groups.saveAndFlush(group));
+        posts.saveAndFlush(discussion);
+        Post blog = createPost(Review.APPROVED, Visibility.PUBLIC);
+        blog.setTitle("新星文章");
+        posts.saveAndFlush(blog);
+        Post video = createPost(Review.APPROVED, Visibility.PUBLIC);
+        video.setKind(Kind.VIDEO);
+        video.setTitle("星海视频");
+        posts.saveAndFlush(video);
+
+        service.toggleLike(other, discussion.getId());
+        service.toggleLike(other, blog.getId());
+        service.toggleLike(other, video.getId());
+        for (Post post : java.util.List.of(discussion, blog, video)) {
+            long beforeComments = comments.countByPost(post);
+            service.comment(other, post.getId(), null, "来自其他作者的评论");
+            Model.Comment root = comments.findByPostAndParentIsNullOrderByCreatedAtDesc(post).get(0);
+            service.comment(author, post.getId(), root.getId(), "作者回复");
+            assertThat(comments.countByPost(post)).isEqualTo(beforeComments + 2);
+            assertThat(comments.findByParentOrderByCreatedAtAsc(root)).hasSize(1);
+        }
+        service.toggleLike(author, blog.getId());
+
+        String share = mvc.perform(get("/posts/{id}", blog.getId()).with(owner))
+                .andExpect(status().isOk())
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("转发到 QQ")))
+                .andReturn().getResponse().getContentAsString();
+        org.hamcrest.MatcherAssert.assertThat(share, org.hamcrest.Matchers.stringContainsInOrder(
+                "connect.qq.com/widget/shareqq/index.html", blog.getId().toString(), "&amp;title=", "&amp;summary="));
+        assertThat(share).doesNotContain("https://example.invalid");
+        mvc.perform(get("/posts/{id}", video.getId()).with(owner)).andExpect(status().isOk())
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("转发到 QQ")));
+        mvc.perform(get("/posts/{id}", discussion.getId()).with(owner)).andExpect(status().isOk())
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("转发到 QQ")));
+        Post pending = createPost(Review.PENDING, Visibility.PUBLIC);
+        mvc.perform(get("/posts/{id}", pending.getId()).with(owner)).andExpect(status().isOk())
+                .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("转发到 QQ"))));
+
+        String inbox = mvc.perform(get("/messages").with(owner)).andExpect(status().isOk())
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("data-comment-badge")))
+                .andReturn().getResponse().getContentAsString();
+        assertThat(inbox).contains("data-csrf-header=\"X-CSRF-TOKEN\"", "data-csrf-token=\"");
+        assertThat(inbox).contains("来自其他作者的评论", "帖子", "文章", "视频", "标记为已读");
+        assertThat(share.replace("connect.qq.com/widget/shareqq/index.html", "")).doesNotContain("connect.qq.com");
+        mvc.perform(get("/posts/{id}", pending.getId()).with(owner)).andExpect(status().isOk())
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("data-copy-post-link")));
+        entityManager.flush();
+        java.util.regex.Pattern notificationId = java.util.regex.Pattern.compile("data-notification-id=\"(\\d+)\"");
+        java.util.regex.Matcher ids = notificationId.matcher(inbox);
+        assertThat(ids.find()).isTrue();
+        entityManager.flush();
+        Long firstNotification = Long.valueOf(ids.group(1));
+        mvc.perform(post("/messages/{id}/read", firstNotification).with(owner))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/messages/{id}/read", firstNotification).with(user("other").roles("USER")).with(csrf()))
+                .andExpect(status().isBadRequest());
+        mvc.perform(get("/messages/{id}/read", firstNotification).with(owner))
+                .andExpect(status().isMethodNotAllowed());
+        mvc.perform(post("/messages/read-all").param("tab", "comment").with(user("other").roles("USER")).with(csrf()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.unread").value(0));
+        String likes = mvc.perform(get("/messages").param("tab", "like").with(owner)).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        org.hamcrest.MatcherAssert.assertThat(likes, org.hamcrest.Matchers.stringContainsInOrder(
+                "赞了你的视频《星海视频》", "赞了你的文章《新星文章》", "赞了你的帖子《社区帖子》"));
+        assertThat(inbox).contains("我的消息", "收到的赞");
+        java.util.regex.Matcher likeIds = notificationId.matcher(likes);
+        assertThat(likeIds.find()).isTrue();
+        Long firstLike = Long.valueOf(likeIds.group(1));
+        entityManager.flush();
+        mvc.perform(post("/messages/{id}/read", firstLike).with(user("other").roles("USER")).with(csrf()))
+                .andExpect(status().isBadRequest());
+        entityManager.flush();
+        mvc.perform(post("/messages/read-all").param("tab", "like").with(owner).with(csrf()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.likeUnread").value(0));
+        assertThat(notificationService.unreadCount(author)).isEqualTo(3);
+        mvc.perform(post("/messages/read-all").param("tab", "comment").with(owner).with(csrf()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.unread").value(0));
+        assertThat(notificationService.unreadCount(author)).isZero();
+        mvc.perform(get("/messages").with(owner)).andExpect(status().isOk())
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("data-comment-badge hidden")));
+    }
+
     private Post createPost(Review status, Visibility visibility) {
         Post p = new Post();
         p.setAuthor(author);
@@ -1050,6 +1142,8 @@ class ApplicationTest {
         }
     }
 
+    @Autowired
+    NotificationService notificationService;
     @Autowired
     Repositories.Comments comments;
     @Autowired

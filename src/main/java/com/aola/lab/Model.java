@@ -289,6 +289,47 @@ public class Model {
         private LocalDateTime createdAt = LocalDateTime.now();
     }
 
+    @Entity(name = "InteractionNotification")
+    @Table(name = "interaction_notifications", indexes = {
+            @jakarta.persistence.Index(name = "idx_notification_recipient_read", columnList = "recipient_id, read_at"),
+            @jakarta.persistence.Index(name = "idx_notification_recipient_type", columnList = "recipient_id, type, read_at")
+    })
+    @Getter
+    @Setter
+    public static class InteractionNotification {
+        public enum Type { LIKE, COMMENT }
+
+        @Id
+        @GeneratedValue(strategy = GenerationType.IDENTITY)
+        private Long id;
+
+        @ManyToOne(optional = false)
+        @JoinColumn(name = "recipient_id")
+        private User recipient;
+
+        @ManyToOne(optional = false)
+        @JoinColumn(name = "actor_id")
+        private User actor;
+
+        @ManyToOne(optional = false)
+        @JoinColumn(name = "post_id")
+        private Post post;
+
+        @Enumerated(EnumType.STRING)
+        @Column(nullable = false, length = 16)
+        private Type type;
+
+        @ManyToOne
+        @JoinColumn(name = "comment_id")
+        private Comment comment;
+
+        @Column(name = "created_at", nullable = false)
+        private LocalDateTime createdAt = LocalDateTime.now();
+
+        @Column(name = "read_at")
+        private LocalDateTime readAt;
+    }
+
     @Entity
     @Table(name = "resource_folders")
     @Getter

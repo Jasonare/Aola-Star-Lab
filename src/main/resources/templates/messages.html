@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="zh-CN" xmlns:th="http://www.thymeleaf.org">
+    <head th:replace="~{layout :: head('消息中心')}"></head>
+    <body class="guide-body">
+        <nav th:replace="~{layout :: nav}"></nav>
+        <main id="message-center" class="message-center"
+              th:attr="data-notification-base=@{/messages},data-csrf-header=${_csrf.headerName},
+                       data-csrf-token=${_csrf.token},data-category=${activeNotificationTab.name() == 'LIKE' ? 'like' : 'comment'}">
+            <header class="message-heading">
+                <p class="eyebrow">INBOX</p>
+                <h1>消息中心</h1>
+                <p class="muted">有人关注你的创作时，记得回来看看。</p>
+            </header>
+            <div class="message-layout">
+                <aside class="message-tabs" aria-label="消息分类">
+                    <a th:href="@{/messages(tab='comment')}" th:classappend="${activeNotificationTab.name() == 'COMMENT'} ? 'is-active'" class="message-tab">
+                        <span>我的消息</span>
+                        <span class="notification-badge" data-comment-badge th:hidden="${commentUnread == 0}" th:text="${commentUnread}">1</span>
+                    </a>
+                    <a th:href="@{/messages(tab='like')}" th:classappend="${activeNotificationTab.name() == 'LIKE'} ? 'is-active'" class="message-tab">
+                        <span>收到的赞</span>
+                        <span class="notification-badge" data-like-badge th:hidden="${likeUnread == 0}" th:text="${likeUnread}">1</span>
+                    </a>
+                    <p class="message-explain">打开消息不会自动标记已读。点击「标记为已读」后，红点才会取消。</p>
+                </aside>
+                <section class="message-panel" aria-labelledby="message-list-title">
+                    <header class="message-panel-heading">
+                        <h2 id="message-list-title" th:text="${activeNotificationTab.name() == 'LIKE' ? '收到的赞' : '我的消息'}">我的消息</h2>
+                        <button type="button" class="btn btn-secondary" data-confirm-all aria-label="将当前分类的消息全部标记为已读">全部标为已读</button>
+                    </header>
+                    <p class="message-feedback" id="message-feedback" role="status" hidden></p>
+                    <div class="message-feed" th:if="${!#lists.isEmpty(notificationItems)}">
+                        <article class="message-item" th:each="n : ${notificationItems}"
+                                 th:classappend="${n.readAt() == null} ? 'is-unread'"
+                                 th:attr="data-notification-id=${n.id},data-read=${n.readAt() != null}">
+                            <span class="message-avatar" aria-hidden="true" th:text="${#strings.substring(n.actorName, 0, 1)}"></span>
+                            <div class="message-copy">
+                                <h3><a th:href="@{/posts/{id}(id=${n.postId()})}" th:text="${n.title}">用户评论了你的视频</a></h3>
+                                <p class="message-quote" th:if="${n.commentBody() != null}" th:text="${n.commentBody()}"></p>
+                                <time th:datetime="${n.createdAt()}" th:text="${#temporals.format(n.createdAt(), 'yyyy-MM-dd HH:mm')}"></time>
+                                <div class="message-actions">
+                                    <a th:href="@{/posts/{id}(id=${n.postId()})}">查看内容</a>
+                                    <a th:if="${n.reply()}" th:href="@{|/posts/${n.postId()}#comments|}">查看评论</a>
+                                    <button type="button" class="message-confirm" th:disabled="${n.readAt() != null}"
+                                            th:hidden="${n.readAt() != null}">标记为已读</button>
+                                    <span class="message-read" th:hidden="${n.readAt() == null}">已查看</span>
+                                </div>
+                            </div>
+                        </article>
+                    </div>
+                    <div class="message-empty" th:else>
+                        <i class="fa fa-bell-o" aria-hidden="true"></i>
+                        <h2 th:text="${activeNotificationTab.name() == 'LIKE' ? '还没有收到点赞' : '还没有收到评论'}">还没有消息</h2>
+                        <p class="muted">新的互动会出现在这里，等你亲自确认查看。</p>
+                    </div>
+                </section>
+            </div>
+        </main>
+        <script defer th:src="@{/js/messages.js}"></script>
+    </body>
+</html>
