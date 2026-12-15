@@ -46,7 +46,7 @@ source D:/Aola-Star-Lab-main/sql/aola_lab.sql;
 
 可使用 `DB_URL`、`DB_USERNAME` 和 `DB_PASSWORD` 环境变量覆盖连接参数。MySQL 驱动已包含在项目依赖中；测试使用独立的 H2 内存数据库，不连接远程 MySQL。切换数据库不会自动迁移旧数据，请单独备份数据库及上传目录。
 
-**表结构注意：**默认 `DB_DDL_AUTO=none`，应用启动不会自动创建或修改表结构，也不会自动重建外键。部署前应备份并手动完成初始化和所需的升级脚本，包括实体使用的旧图片集合表；`validate` 可检查部分结构但不能替代外键及历史数据审计。只有在明确需要自动变更且已备份时才考虑设置 `DB_DDL_AUTO=update`；环境变量或其他配置可能覆盖该默认值。数据库缺少外键时，直接 SQL、其他系统或未覆盖的并发操作可能产生孤儿数据，应核查并按需恢复约束。
+**表结构注意：**已关闭自动迁移（`spring.jpa.hibernate.ddl-auto: none`），应用启动不会自动创建或修改表结构，也不会自动重建外键，`DB_DDL_AUTO` 环境变量不再生效。部署前应备份并手动执行初始化和所需的升级脚本，包括实体使用的旧图片集合表；数据库缺少外键时，直接 SQL、其他系统或未覆盖的并发操作可能产生孤儿数据，应核查并按需恢复约束。
 
 上传文件默认保存在工作目录下的 `./data/uploads`，可通过 `APP_STORAGE` 环境变量指定其他目录。腾讯云 COS 配置从 `./data/uploads/cos.yml` 加载；该文件已加入 Git 忽略规则，不应提交或复制到公开位置。配置项包括 `app.cos.enabled`、`bucket`、`region`、`secret-id` 和 `secret-key`。启用 COS 时必须提供有效凭据，否则应用启动失败；图片、视频和资源对象存入 COS，使用随机对象键，不生成公开对象直链。应用先执行内容/资源可见性校验，再由服务端 SDK 读取对象，因此 COS 桶应保持私有，并给子账号授予目标桶所需的最小上传、读取、删除权限。不要把密钥写入跟踪文件或日志；密钥若曾在聊天、代码提交或其他不受控位置暴露，应立即在腾讯云轮换。未启用 COS 时文件保存在本地，并通过经过权限检查的应用接口读取。单文件限制为 100 MB，整个 multipart 请求限制为 105 MB。
 
@@ -56,6 +56,68 @@ source D:/Aola-Star-Lab-main/sql/aola_lab.sql;
 - 发布、编辑博客或视频，选择公开、仅好友或仅自己可见；支持标签、搜索和筛选。博客可附一张 PNG、JPEG 或 WebP 图片，视频为 MP4；编辑后需重新审核。
 - 管理员审核内容、管理标签和资源目录，上传资源并控制其可见性。资源支持 PNG、JPEG、WebP、MP4、PDF、ZIP、EXE 和 APK。
 - 已审核博客可评论；个人页面展示内容数量、最近评论和登录记录。
+- QQ 群 @ 机器人：通过 OneBot 接入指定群，检索站内已审核公开的帖子、文章、视频和攻略，经大模型整理后回复并附站内链接。
+
+## QQ 群机器人配置
+
+机器人模块默认关闭，配置从 `./config/bot-local.yml` 加载（已加入 `.gitignore`，请从 `config/bot-local.example.yml` 复制，不要提交真实密钥）。
+
+1. 在 NapCat / Lagrange.OneBot 等 OneBot v11 实现中启用正向 WebSocket 服务（默认示例地址 `ws://127.0.0.1:3001`），按需设置访问令牌。
+2. 在 `config/bot-local.yml` 填写 `onebot.ws-url`、`onebot.access-token`（如有）、`llm.api-key`、`llm.base-url`、`llm.model`、`group-id`、`public-url`，并将 `enabled` 设为 `true`。
+3. 启动应用。机器人只响应白名单群号（`group-id`）内 @ 机器人的群消息；@ 机器人自身识别依据 OneBot 事件的 `self_id`，也可通过 `self-id` 固定指定。每名用户 8 秒冷却（`cooldown-seconds`），检索只返回审核通过且公开的内容。大模型不可用或未配置密钥时，会降级为直接返回站内相关链接列表。
+
+大模型使用 OpenAI 兼容的 `chat/completions` 接口（默认 DeepSeek：`https://api.deepseek.com/v1`，模型 `deepseek-chat`，可自行替换为其他兼容平台）。API Key 只在本地配置文件或环境变量中提供；如密钥曾在聊天、日志或版本库中暴露，应尽快到对应平台轮换。
+
+### OneBot 接入说明（以 NapCat 为例）
+
+1. **小号就是机器人**：OneBot 没有网页端“创建机器人”这一步，而是让一个真实 QQ 账号（小号）登录 NapCat / Lagrange.OneBot 等实现，由它收发群消息。把这个小号拉进群 `572270040` 即可，群成员在群里 `@小号` 就是在 `@机器人`，程序会以小号身份在群里回复。
+2. **安装并登录 NapCat**：到 NapCatQQ 的 GitHub Releases 下载 `NapCat.Shell.Windows.OneKey.zip`（自带 QQ，不用另装；旧版 QQ 可选 `NapCat.Shell.zip`）。解压到**无中文、无空格**的目录（如 `D:\NapCat`），运行 `NapCatInstaller.exe` 等待自动配置，再进入生成的 `NapCat.XXXX.Shell` 目录运行 `napcat.bat`，用**小号的手机 QQ**扫码登录。建议使用不常用的备用号，避免与主号互相挤下线或触发风控。
+3. **开启正向 WebSocket 服务**：在 NapCat WebUI 的“网络配置”中新建“WebSocket 服务器”，Host 填 `0.0.0.0` 或 `127.0.0.1`，端口 `3001`，Token 可留空或自行设置；消息格式选数组或 CQ 码均可，程序两种都支持。若 NapCat 在 Docker 中，需映射端口并保证 `onebot.ws-url` 能访问到它。
+4. **核对 `config/bot-local.yml`**：`onebot.ws-url` 默认 `ws://127.0.0.1:3001`，若设置了 Token 则填 `onebot.access-token`；`self-id` 留 `0` 时会自动从 OneBot 事件的 `self_id` 识别小号 QQ 号。
+5. **启动应用**：日志出现“QQ 群机器人已启用，监听群号：572270040”和“OneBot WebSocket 已连接”即接入成功。配置完成后重新打包或重启 JAR 生效。
+6. **验证**：在群里发送 `@小号 蓝宝石怎么养成` 之类的消息，机器人仅响应白名单群内 `@小号` 的消息；普通聊天不会触发。每个用户 8 秒冷却。
+
+### Linux 服务器安装 NapCat
+
+> 注意：NapCat 上游已于 2026-11-12 清空仓库并删除全部 Release，原一键安装脚本 `nclatest.znin.net` 也已无法下载。下面的 Docker 镜像 tar 来自社区存档（原发布产物，附 SHA-256 校验），导入后无需访问 Docker Hub。
+
+在服务器上确认架构并下载 `amd64` 镜像 tar（`uname -m` 为 `aarch64` 则换 `arm64`）：
+
+```bash
+uname -m
+cd /opt
+curl -L -C - -o napcat-docker-v4.18.42-amd64.tar \
+  https://github.com/XueyuanPang-Google/NapCatQQ/releases/download/v4.18.42/napcat-docker-v4.18.42-amd64.tar
+```
+
+若服务器访问 GitHub 很慢，可在本地电脑下载后 `scp` 到服务器，或使用 GitHub 加速前缀。下载后必须校验 SHA-256：
+
+```bash
+echo "85e3fd02b58fd836a0177734b6ff77a896000bcfcf209b3b200d7e8b8452df7c  napcat-docker-v4.18.42-amd64.tar" | sha256sum -c -
+sudo docker load -i napcat-docker-v4.18.42-amd64.tar
+sudo docker images | grep napcat
+```
+
+导入后镜像名为 `mlikiowa/napcat-docker:v4.18.42`，启动容器（`--restart=always` 自动重启）：
+
+```bash
+sudo mkdir -p /opt/napcat/config /opt/napcat/qq
+sudo chown -R $USER:$USER /opt/napcat
+sudo docker run -d --name napcat --restart=always \
+  -e NAPCAT_GID=$(id -g) -e NAPCAT_UID=$(id -u) -e TZ=Asia/Shanghai \
+  -p 127.0.0.1:3001:3001 -p 127.0.0.1:6099:6099 \
+  -v /opt/napcat/config:/app/napcat/config \
+  -v /opt/napcat/qq:/app/.config/QQ \
+  mlikiowa/napcat-docker:v4.18.42
+sudo docker logs -f napcat
+```
+
+日志会显示 WebUI 地址与 token（端口 `6099`）。
+
+- WebUI 只监听服务器本机时，从本地电脑通过 SSH 隧道访问：`ssh -L 6099:127.0.0.1:6099 用户@服务器IP`，再打开日志中的 WebUI 地址。
+- 登录小号扫码后，在 WebUI「网络配置」新建「WebSocket 服务器」：**Docker 安装的 Host 填 `0.0.0.0`**，端口 `3001`，Token 留空，消息格式 `array`，保存并启用。
+- 网站 JAR 与 NapCat 在同一台服务器时，`config/bot-local.yml` 的 `onebot.ws-url` 保持 `ws://127.0.0.1:3001`；`config/bot-local.yml` 不随 JAR 打包，需要在服务器的运行目录下另行创建（可复制 `config/bot-local.example.yml` 填写 DeepSeek 密钥与群号）。
+- 用 `ss -lntp | grep 3001` 确认端口在监听；重启网站 JAR 后日志出现「OneBot WebSocket 已连接」即可。不要把 `3001` 或 `6099` 无鉴权直接暴露到公网。
 
 ## 局限
 

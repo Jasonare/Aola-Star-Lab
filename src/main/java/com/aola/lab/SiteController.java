@@ -109,11 +109,10 @@ public class SiteController {
     }
 
     @ModelAttribute("unreadNotifications")
-    public long unreadNotifications(Authentication auth, jakarta.servlet.http.HttpServletResponse response) {
+    public long unreadNotifications(Authentication auth) {
         if (auth == null || !auth.isAuthenticated() || "anonymousUser".equals(auth.getName())) {
             return 0;
         }
-        response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
         return notificationService.unreadCount(current(auth));
     }
 

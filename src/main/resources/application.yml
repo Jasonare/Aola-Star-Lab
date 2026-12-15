@@ -5,6 +5,7 @@ spring:
     import:
       - optional:file:./config/mysql-local.yml
       - optional:file:./data/uploads/cos.yml
+      - optional:file:./config/bot-local.yml
   datasource:
     driver-class-name: com.mysql.cj.jdbc.Driver
     url: '${DB_URL:jdbc:mysql://106.54.208.184:3306/aola_lab?useUnicode=true&characterEncoding=utf8mb4&allowMultiQueries=true&characterEncoding=utf8&autoReconnect=true&allowPublicKeyRetrieval=true&useSSL=false}'
@@ -12,7 +13,7 @@ spring:
     password: '${DB_PASSWORD:}'
   jpa:
     hibernate:
-      ddl-auto: '${DB_DDL_AUTO:none}'
+      ddl-auto: none
     open-in-view: true
   thymeleaf:
     prefix: classpath:/templates/
@@ -42,3 +43,19 @@ app:
     region: ap-shanghai
     secret-id: ''
     secret-key: ''
+  bot:
+    enabled: '${BOT_ENABLED:false}'
+    group-id: '${BOT_GROUP_ID:572270040}'
+    self-id: '${BOT_SELF_ID:0}'
+    cooldown-seconds: 8
+    max-results: 5
+    public-url: '${APP_PUBLIC_URL:http://106.54.208.184:8082}'
+    onebot:
+      ws-url: '${ONEBOT_WS_URL:ws://127.0.0.1:3001}'
+      access-token: '${ONEBOT_ACCESS_TOKEN:}'
+    llm:
+      base-url: '${LLM_BASE_URL:https://api.deepseek.com/v1}'
+      api-key: '${LLM_API_KEY:}'
+      model: '${LLM_MODEL:deepseek-chat}'
+      timeout-seconds: 30
+      max-tokens: 600

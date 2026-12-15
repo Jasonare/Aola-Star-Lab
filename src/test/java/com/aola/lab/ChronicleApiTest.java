@@ -24,7 +24,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest(properties = {
         "spring.datasource.url=jdbc:h2:mem:chronicle;DB_CLOSE_DELAY=-1",
         "spring.datasource.driver-class-name=org.h2.Driver", "spring.datasource.username=sa", "spring.datasource.password=",
-        "spring.jpa.hibernate.ddl-auto=create-drop", "app.cos.enabled=false", "app.cos.image-required=false"
+        "spring.jpa.hibernate.ddl-auto=create-drop", "app.cos.enabled=false", "app.cos.image-required=false",
+        "app.bot.enabled=false"
 })
 @AutoConfigureMockMvc
 class ChronicleApiTest {

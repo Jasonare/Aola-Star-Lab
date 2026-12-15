@@ -49,7 +49,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "app.cos.enabled=false",
         "app.cos.image-required=false",
         "app.storage=./target/test-uploads",
-        "app.video-storage=./target/test-videos"
+        "app.video-storage=./target/test-videos",
+        "app.bot.enabled=false"
 })
 @AutoConfigureMockMvc
 @Transactional
@@ -76,6 +77,10 @@ class ApplicationTest {
     FileStore files;
     @Autowired
     Repositories.Groups groups;
+    @Autowired
+    BotContentService botContentService;
+    @Autowired
+    BotProperties botProperties;
 
     private User author;
     private User other;
@@ -460,6 +465,139 @@ class ApplicationTest {
         assertThat(notificationService.unreadCount(author)).isZero();
         mvc.perform(get("/messages").with(owner)).andExpect(status().isOk())
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("data-comment-badge hidden")));
+    }
+
+    @Test
+    @org.springframework.test.context.jdbc.Sql(statements = {
+            "CREATE TABLE IF NOT EXISTS guide_snapshot (id BIGINT AUTO_INCREMENT PRIMARY KEY, version BIGINT, "
+                    + "nodes_json CLOB, group_id BIGINT)"
+    })
+    void botSearchesOnlyPublicApprovedPostsAndGuides() {
+        Post blog = createPost(Review.APPROVED, Visibility.PUBLIC);
+        blog.setTitle("蓝宝石获取指南");
+        blog.setBody("每日任务可以领取蓝宝石和星币");
+        posts.saveAndFlush(blog);
+        Post video = createPost(Review.APPROVED, Visibility.PUBLIC);
+        video.setKind(Kind.VIDEO);
+        video.setTitle("蓝宝石副本视频");
+        video.setBody("演示蓝宝石副本通关");
+        posts.saveAndFlush(video);
+        Post privatePost = createPost(Review.APPROVED, Visibility.PRIVATE);
+        privatePost.setTitle("蓝宝石私密记录");
+        privatePost.setBody("蓝宝石内部测试");
+        posts.saveAndFlush(privatePost);
+        Post pending = createPost(Review.PENDING, Visibility.PUBLIC);
+        pending.setTitle("蓝宝石未审核内容");
+        pending.setBody("蓝宝石待审核");
+        posts.saveAndFlush(pending);
+
+        PlatformGroup group = new PlatformGroup();
+        group.setName("蓝宝石攻略组");
+        groups.saveAndFlush(group);
+        String nodes = "[{\"id\":\"g1\",\"parentId\":null,\"title\":\"蓝宝石养成路线\",\"type\":\"guide\","
+                + "\"blocks\":[{\"type\":\"markdown\",\"text\":\"蓝宝石可以通过每日活动和副本获取\"}]}]";
+        jdbc.update("MERGE INTO guide_snapshot (id, version, nodes_json, group_id) KEY(id) VALUES (?, 0, ?, ?)",
+                900, nodes, group.getId());
+
+        var results = botContentService.search("蓝宝石怎么获得");
+        assertThat(results).extracting(BotContent::title)
+                .contains("蓝宝石获取指南", "蓝宝石副本视频", "蓝宝石养成路线（蓝宝石攻略组攻略）")
+                .doesNotContain("蓝宝石私密记录", "蓝宝石未审核内容");
+        assertThat(results).extracting(BotContent::type).contains("文章", "视频", "攻略");
+        var blogResult = results.stream().filter(item -> item.title().equals("蓝宝石获取指南"))
+                .findFirst().orElseThrow();
+        assertThat(blogResult.url()).isEqualTo(botProperties.getPublicUrl() + "/posts/" + blog.getId());
+        var guideResult = results.stream().filter(item -> item.title().equals("蓝宝石养成路线（蓝宝石攻略组攻略）"))
+                .findFirst().orElseThrow();
+        assertThat(guideResult.url()).isEqualTo(botProperties.getPublicUrl() + "/guides");
+    }
+
+    @Test
+    void oneBotGatewayOnlyAnswersMentionInConfiguredGroup() throws Exception {
+        BotProperties properties = new BotProperties();
+        properties.setGroupId(572270040L);
+        properties.setSelfId(10001L);
+        BotService botService = org.mockito.Mockito.mock(BotService.class);
+        org.mockito.Mockito.when(botService.reply(572270040L, 88888L, "蓝宝石怎么获得")).thenReturn("建议查看站内攻略");
+        org.mockito.Mockito.when(botService.reply(572270040L, 77777L, "蓝宝石怎么获得")).thenReturn("另一条回答");
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        OneBotGateway gateway = new OneBotGateway(properties, botService, mapper);
+
+        var arrayEvent = mapper.readTree("{\"post_type\":\"message\",\"message_type\":\"group\",\"self_id\":10001,"
+                + "\"group_id\":572270040,\"user_id\":88888,\"message\":["
+                + "{\"type\":\"at\",\"data\":{\"qq\":\"10001\"}},"
+                + "{\"type\":\"text\",\"data\":{\"text\":\" 蓝宝石怎么获得\"}}]}");
+        var reply = gateway.buildReply(arrayEvent).orElseThrow();
+        assertThat(reply.groupId()).isEqualTo(572270040L);
+        assertThat(reply.text()).isEqualTo("建议查看站内攻略");
+
+        var cqEvent = mapper.readTree("{\"post_type\":\"message\",\"message_type\":\"group\",\"self_id\":10001,"
+                + "\"group_id\":572270040,\"user_id\":77777,\"message\":\"[CQ:at,qq=10001] 蓝宝石怎么获得\"}");
+        assertThat(gateway.buildReply(cqEvent)).isPresent();
+
+        var otherGroup = mapper.readTree("{\"post_type\":\"message\",\"message_type\":\"group\",\"self_id\":10001,"
+                + "\"group_id\":123456,\"user_id\":88888,\"message\":["
+                + "{\"type\":\"at\",\"data\":{\"qq\":\"10001\"}},{\"type\":\"text\",\"data\":{\"text\":\"蓝宝石怎么获得\"}}]}");
+        assertThat(gateway.buildReply(otherGroup)).isEmpty();
+
+        var noMention = mapper.readTree("{\"post_type\":\"message\",\"message_type\":\"group\",\"self_id\":10001,"
+                + "\"group_id\":572270040,\"user_id\":88888,\"message\":["
+                + "{\"type\":\"text\",\"data\":{\"text\":\"蓝宝石怎么获得\"}}]}");
+        assertThat(gateway.buildReply(noMention)).isEmpty();
+
+        var mentionOther = mapper.readTree("{\"post_type\":\"message\",\"message_type\":\"group\",\"self_id\":10001,"
+                + "\"group_id\":572270040,\"user_id\":88888,\"message\":["
+                + "{\"type\":\"at\",\"data\":{\"qq\":\"99999\"}},{\"type\":\"text\",\"data\":{\"text\":\"蓝宝石怎么获得\"}}]}");
+        assertThat(gateway.buildReply(mentionOther)).isEmpty();
+    }
+
+    @Test
+    void botLlmClientUsesOpenAiCompatibleEndpoint() throws Exception {
+        var server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        var requestBody = new java.util.concurrent.atomic.AtomicReference<String>();
+        var authorization = new java.util.concurrent.atomic.AtomicReference<String>();
+        server.createContext("/v1/chat/completions", exchange -> {
+            requestBody.set(new String(exchange.getRequestBody().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+            authorization.set(exchange.getRequestHeaders().getFirst("Authorization"));
+            byte[] response = "{\"choices\":[{\"message\":{\"content\":\"来自模型的回答\"}}]}"
+                    .getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, response.length);
+            exchange.getResponseBody().write(response);
+            exchange.close();
+        });
+        server.start();
+        try {
+            BotProperties properties = new BotProperties();
+            properties.getLlm().setBaseUrl("http://127.0.0.1:" + server.getAddress().getPort() + "/v1");
+            properties.getLlm().setApiKey("test-key");
+            properties.getLlm().setModel("deepseek-chat");
+            BotLlmClient client = new BotLlmClient(properties, new com.fasterxml.jackson.databind.ObjectMapper());
+            var answer = client.answer("蓝宝石怎么获得", java.util.List.of(
+                    new BotContent("攻略", "蓝宝石养成", "每日活动获取", "http://example.test/guides", 1)));
+            assertThat(answer).contains("来自模型的回答");
+            assertThat(authorization.get()).isEqualTo("Bearer test-key");
+            assertThat(requestBody.get()).contains("deepseek-chat", "蓝宝石怎么获得", "http://example.test/guides");
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void botServiceFallsBackToLinksWhenModelUnavailable() {
+        BotProperties properties = new BotProperties();
+        properties.setCooldownSeconds(0);
+        properties.setPublicUrl("http://example.test/");
+        BotContentService contentService = org.mockito.Mockito.mock(BotContentService.class);
+        BotLlmClient llmClient = org.mockito.Mockito.mock(BotLlmClient.class);
+        org.mockito.Mockito.when(contentService.search("蓝宝石讨论")).thenReturn(java.util.List.of(
+                new BotContent("帖子", "蓝宝石讨论", "摘要", "http://example.test/posts/9", 1)));
+        BotService botService = new BotService(properties, contentService, llmClient);
+
+        String fallback = botService.reply(1, 2, "蓝宝石讨论");
+        assertThat(fallback).contains("站内找到这些相关内容", "蓝宝石讨论", "http://example.test/posts/9");
+        String missing = botService.reply(1, 2, "没有的内容");
+        assertThat(missing).contains("暂时没有找到", "http://example.test");
     }
 
     private Post createPost(Review status, Visibility visibility) {
