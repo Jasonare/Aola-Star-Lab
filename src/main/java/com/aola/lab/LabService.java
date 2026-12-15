@@ -166,6 +166,29 @@ public class LabService {
         return p;
     }
 
+    public boolean toggleRecommendedPin(User user, Long postId) {
+        if (!user.isAdmin()) {
+            throw new AccessDeniedException("仅管理员可以管理推荐帖子置顶");
+        }
+        users.findByIdForUpdate(user.getId()).orElseThrow();
+        Post post = posts.findByIdForUpdate(postId).orElseThrow();
+        if (post.getKind() != Kind.DISCUSSION || post.getReview() != Review.APPROVED
+                || post.getVisibility() != Visibility.PUBLIC || post.getGroup() == null) {
+            throw new IllegalArgumentException("仅可置顶已审核的公开推荐帖子");
+        }
+        List<Post> pinned = posts.findPinnedDiscussionsForUpdate();
+        if (post.isRecommendedPinned()) {
+            post.setRecommendedPinned(false);
+        } else {
+            if (pinned.size() >= 5) {
+                throw new IllegalArgumentException("推荐帖子最多置顶 5 篇，请先取消其他帖子的置顶");
+            }
+            post.setRecommendedPinned(true);
+        }
+        posts.save(post);
+        return post.isRecommendedPinned();
+    }
+
     public Post ownedPost(User user, Long id) {
         Post p = posts.findById(id).orElseThrow();
         if (!p.getAuthor().getId().equals(user.getId())) {
@@ -210,7 +233,7 @@ public class LabService {
         posts.save(p);
     }
 
-    public void comment(User user, Long postId, Long parentId, String body) {
+    public Comment comment(User user, Long postId, Long parentId, String body) {
         Post p = posts.findByIdForUpdate(postId).orElseThrow();
         if (!canView(user, p)) {
             throw new AccessDeniedException("无权访问");

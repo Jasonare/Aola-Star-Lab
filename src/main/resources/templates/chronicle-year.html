@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="zh-CN" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{layout :: head(${chronicleYear + ' · 奥拉星怀旧编年史'})}"></head>
+<body>
+<header th:replace="~{layout :: nav}"></header>
+<main class="container" style="max-width: 900px; margin: 3rem auto; padding: 0 1rem;">
+    <a class="btn btn-secondary" th:href="@{/chronicle}">返回编年史</a>
+    <article th:each="entry : ${chronicleEntries}" style="margin-top: 1.5rem; padding: clamp(1.5rem, 5vw, 3rem); background: var(--surface, #fff); border-radius: 1rem;">
+        <p class="eyebrow" th:text="${chronicleYear}">年份</p>
+        <h1 th:text="${entry.title()}">版本标题</h1>
+        <p class="muted" th:if="${!entry.yabi().isBlank()}" th:text="${'代表亚比：' + entry.yabi()}"></p>
+        <p th:text="${entry.description()}"></p>
+        <section th:if="${!entry.detail().isBlank()}" style="margin-top: 2rem; line-height: 1.9; white-space: pre-wrap;">
+            <h2>年份详情</h2>
+            <div th:text="${entry.detail()}"></div>
+        </section>
+    </article>
+</main>
+</body>
+</html>

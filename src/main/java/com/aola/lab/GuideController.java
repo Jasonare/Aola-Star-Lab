@@ -382,7 +382,7 @@ public class GuideController {
     @ResponseBody
     @PostMapping("/guides/api/images")
     public Map<String, String> upload(@RequestParam("file") MultipartFile file) throws IOException {
-        FileStore.Stored saved = files.save(file, "cover");
+        FileStore.Stored saved = files.save(file, "guide-image");
         String id = UUID.randomUUID().toString();
         try {
             jdbc.update("INSERT INTO guide_images (id, file_key, mime_type) VALUES (?, ?, ?)", id, saved.key(), saved.type());
@@ -400,7 +400,18 @@ public class GuideController {
         ImageMetadata metadata = jdbc.query("SELECT file_key, mime_type FROM guide_images WHERE id = ?", rs ->
                 rs.next() ? new ImageMetadata(rs.getString(1), rs.getString(2)) : null, id);
         if (metadata == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "图片不存在");
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+        CacheControl imageCache = CacheControl.maxAge(java.time.Duration.ofMinutes(5)).cachePrivate();
+        var directUrl = files.temporaryUrl(metadata.fileKey(), 1800);
+        if (directUrl.isPresent()) {
+            return ResponseEntity.status(HttpStatus.FOUND)
+                    .location(java.net.URI.create(directUrl.get()))
+                    .cacheControl(imageCache)
+                    .varyBy(HttpHeaders.COOKIE)
+                    .build();
+        }
+        return ResponseEntity.ok()
+                .cacheControl(imageCache)
+                .varyBy(HttpHeaders.COOKIE)
                 .header("X-Content-Type-Options", "nosniff")
                 .header(HttpHeaders.CONTENT_DISPOSITION, "inline")
                 .contentType(MediaType.parseMediaType(metadata.mimeType()))

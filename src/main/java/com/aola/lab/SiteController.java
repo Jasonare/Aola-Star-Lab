@@ -77,9 +77,11 @@ public class SiteController {
     private final FileStore files;
     private final NotificationService notificationService;
     private final JdbcTemplate jdbc;
+    private final ChronicleController chronicle;
 
     public SiteController(LabService service, Users users, Logs logs, Friendships friends, Posts posts, Tags tags,
             Comments comments, PostLikes postLikes, Folders folders, Resources resources, Groups groups, FileStore files,
+            JdbcTemplate jdbc, ChronicleController chronicle) {
             NotificationService notificationService, JdbcTemplate jdbc) {
         this.service = service;
         this.users = users;
@@ -95,6 +97,7 @@ public class SiteController {
         this.files = files;
         this.notificationService = notificationService;
         this.jdbc = jdbc;
+        this.chronicle = chronicle;
     }
 
     private User current(Authentication auth) {
@@ -124,15 +127,19 @@ public class SiteController {
     public PlatformGroup currentGroup(jakarta.servlet.http.HttpSession session) {
         Long gid = session == null ? null : (Long) session.getAttribute("currentGroupId");
         if (gid != null) {
-            return groups.findById(gid).orElse(null);
+            PlatformGroup selected = groups.findById(gid).orElse(null);
+            if (selected != null) {
+                return selected;
+            }
         }
-        // Default to first group (回忆之风)
+        // Use the first available group when the session has no valid selection.
         List<PlatformGroup> all = groups.findAll();
         if (!all.isEmpty()) {
             PlatformGroup first = all.get(0);
             if (session != null) session.setAttribute("currentGroupId", first.getId());
             return first;
         }
+        if (session != null) session.removeAttribute("currentGroupId");
         return null;
     }
 
@@ -209,11 +216,6 @@ public class SiteController {
     public String dashboard(Authentication auth, jakarta.servlet.http.HttpServletRequest request, Model model) {
         User user = current(auth);
         Long gid = currentGroupId(model);
-        jakarta.servlet.http.HttpSession session = request.getSession(false);
-        if (session != null && Boolean.TRUE.equals(session.getAttribute("showLoginWelcome"))) {
-            model.addAttribute("showLoginWelcome", true);
-            session.removeAttribute("showLoginWelcome");
-        }
         model.addAttribute("blogCount", posts.countByAuthorAndKindAndGroup(user, Kind.BLOG, gid));
         model.addAttribute("videoCount", posts.countByAuthorAndKindAndGroup(user, Kind.VIDEO, gid));
         model.addAttribute("totalViews", posts.findByAuthorAndKindOrderByUpdatedAtDesc(user, Kind.BLOG).stream()
@@ -224,6 +226,20 @@ public class SiteController {
         model.addAttribute("recentComments", comments.findTop5ByPostAuthorOrderByCreatedAtDesc(user));
         model.addAttribute("logs", logs.findTop5ByUserOrderByLoggedAtDescIdDesc(user));
         return "dashboard";
+    }
+
+    private String postImageUrl(Post post, int index) {
+        if (index < 0 || index >= post.getImageKeys().size()) {
+            return "";
+        }
+        String key = post.getImageKeys().get(index);
+        if (post.getReview() == Review.APPROVED && post.getVisibility() == Visibility.PUBLIC) {
+            String directUrl = files.temporaryUrl(key, 1800).orElse(null);
+            if (directUrl != null) {
+                return directUrl;
+            }
+        }
+        return "/posts/" + post.getId() + "/images/" + index;
     }
 
     @GetMapping("/messages")
@@ -250,8 +266,17 @@ public class SiteController {
     }
 
     @GetMapping("/recommended")
-    public String recommended(@RequestParam(required = false) String cursor, Model model) {
+    public String recommended(Authentication auth, @RequestParam(required = false) String cursor,
+            jakarta.servlet.http.HttpServletRequest request, Model model) {
         populateFeed(cursor, model);
+        User user = current(auth);
+        model.addAttribute("isAdmin", user.isAdmin());
+        model.addAttribute("currentUserId", user.getId());
+        jakarta.servlet.http.HttpSession session = request.getSession(false);
+        if (session != null && Boolean.TRUE.equals(session.getAttribute("showLoginWelcome"))) {
+            model.addAttribute("showLoginWelcome", true);
+            session.removeAttribute("showLoginWelcome");
+        }
         return "recommended";
     }
 
@@ -260,9 +285,18 @@ public class SiteController {
                 (entry.getPost().getId() + ":" + entry.getActivity()).getBytes(StandardCharsets.UTF_8));
     }
 
+    @PostMapping("/recommended/{id}/pin")
+    public String toggleRecommendedPin(Authentication auth, @PathVariable Long id) {
+        service.toggleRecommendedPin(current(auth), id);
+        return "redirect:/recommended";
+    }
+
     @GetMapping("/recommended/api")
-    public String recommendedBatch(@RequestParam(required = false) String cursor, Model model) {
+    public String recommendedBatch(Authentication auth, @RequestParam(required = false) String cursor, Model model) {
         populateFeed(cursor, model);
+        User user = current(auth);
+        model.addAttribute("isAdmin", user.isAdmin());
+        model.addAttribute("currentUserId", user.getId());
         return "recommended :: feedCards";
     }
 
@@ -279,12 +313,41 @@ public class SiteController {
                 throw new IllegalArgumentException("帖子列表游标无效");
             }
         }
+        int pageSize = 5;
+        List<Post> pinnedPosts = posts.findByRecommendedPinnedTrueAndKindOrderByIdAsc(Kind.DISCUSSION).stream()
+                .filter(post -> post.getReview() == Review.APPROVED && post.getVisibility() == Visibility.PUBLIC
+                        && post.getGroup() != null)
+                .toList();
+        boolean firstBatch = before == null;
         List<Repositories.Posts.DiscussionEntry> entries = posts.findDiscussionFeed(Kind.DISCUSSION, before,
-                beforeId, org.springframework.data.domain.PageRequest.of(0, 6));
-        List<Post> feed = entries.stream().limit(5).map(Repositories.Posts.DiscussionEntry::getPost).toList();
+                beforeId, org.springframework.data.domain.PageRequest.of(0, pageSize + 1));
+        List<Post> feed = new ArrayList<>();
+        if (firstBatch) {
+            pinnedPosts.forEach(feed::add);
+        }
+        List<Repositories.Posts.DiscussionEntry> selectedEntries = entries.stream().limit(pageSize + 1L).toList();
+        selectedEntries.stream().limit(pageSize).map(Repositories.Posts.DiscussionEntry::getPost).forEach(feed::add);
+        boolean hasMore = selectedEntries.size() > pageSize;
+        Repositories.Posts.DiscussionEntry lastEntry = selectedEntries.isEmpty() ? null
+                : selectedEntries.get(Math.min(pageSize, selectedEntries.size()) - 1);
         model.addAttribute("feedPosts", feed);
-        model.addAttribute("feedActivity", entries.stream().collect(java.util.stream.Collectors.toMap(
-                entry -> entry.getPost().getId(), Repositories.Posts.DiscussionEntry::getActivity)));
+        var feedImageUrls = new java.util.HashMap<Long, String>();
+        for (Post post : feed) {
+            if (!post.getImageKeys().isEmpty()) {
+                feedImageUrls.put(post.getId(), postImageUrl(post, 0));
+            }
+        }
+        model.addAttribute("feedImageUrls", feedImageUrls);
+        model.addAttribute("feedActivity", java.util.stream.Stream.concat(
+                entries.stream(), posts.findByRecommendedPinnedTrueAndKindOrderByIdAsc(Kind.DISCUSSION).stream()
+                        .map(post -> new Repositories.Posts.DiscussionEntry() {
+                            @Override
+                            public Post getPost() { return post; }
+                            @Override
+                            public LocalDateTime getActivity() { return post.getCreatedAt(); }
+                        }))
+                .collect(java.util.stream.Collectors.toMap(entry -> entry.getPost().getId(),
+                        Repositories.Posts.DiscussionEntry::getActivity, (first, second) -> first)));
         model.addAttribute("feedSummaries", feed.stream().collect(java.util.stream.Collectors.toMap(Post::getId, post -> {
             String body = post.getBody() == null ? "" : post.getBody().strip().replaceAll("\\s+", " ");
             return body.codePointCount(0, body.length()) > 50
@@ -296,8 +359,8 @@ public class SiteController {
                 comments::countByPost)));
         model.addAttribute("feedGroupCounts", feed.stream().collect(java.util.stream.Collectors.toMap(Post::getId,
                 post -> posts.countPublicDiscussions(Kind.DISCUSSION, post.getGroup().getId()))));
-        model.addAttribute("nextCursor", entries.size() > 5 ? feedCursor(entries.get(4)) : "");
-        model.addAttribute("feedHasMore", entries.size() > 5);
+        model.addAttribute("nextCursor", hasMore && lastEntry != null ? feedCursor(lastEntry) : "");
+        model.addAttribute("feedHasMore", hasMore);
     }
 
     @GetMapping("/chronicle")
@@ -306,8 +369,24 @@ public class SiteController {
     }
 
     @GetMapping("/chronicle/year")
-    public String chronicleYear(@RequestParam String year, Model model, ChronicleController chronicle) {
+    public String chronicleYear(@RequestParam String year, Model model) {
+        ChronicleController.Snapshot snapshot = chronicle.get();
+        List<ChronicleYearEntry> entries = new ArrayList<>();
+        for (com.fasterxml.jackson.databind.JsonNode node : snapshot.nodes()) {
+            if (node.path("year").asText().equals(year)) {
+                entries.add(new ChronicleYearEntry(node.path("title").asText(), node.path("yabi").asText(),
+                        node.path("description").asText(), node.path("detail").asText()));
+            }
+        }
+        if (entries.isEmpty()) {
+            throw new NoSuchElementException("该年份没有编年史节点。");
+        }
+        model.addAttribute("chronicleYear", year);
+        model.addAttribute("chronicleEntries", entries);
         return "chronicle-year";
+    }
+
+    public record ChronicleYearEntry(String title, String yabi, String description, String detail) {
     }
 
     @GetMapping("/works")
@@ -423,7 +502,8 @@ public class SiteController {
     }
 
     @PostMapping("/posts/save")
-    public String save(Authentication auth, @RequestParam(required = false) Long id, @RequestParam Kind kind,
+    public String save(Authentication auth, Model model,
+            @RequestParam(required = false) Long id, @RequestParam Kind kind,
             @RequestParam String title, @RequestParam(required = false) String body,
             @RequestParam Visibility visibility, @RequestParam(required = false) List<Long> tagIds,
             @RequestParam(required = false, defaultValue = "false") boolean imageSelectionProvided,
@@ -448,6 +528,12 @@ public class SiteController {
             }
             post.setGroup(groups.findById(groupId).orElseThrow());
             visibility = Visibility.PUBLIC;
+        } else {
+            PlatformGroup selectedGroup = (PlatformGroup) model.getAttribute("currentGroup");
+            if (selectedGroup == null) {
+                throw new IllegalArgumentException("当前没有可用群组，无法发布内容");
+            }
+            post.setGroup(selectedGroup);
         }
         boolean hasCover = cover != null && !cover.isEmpty();
         if (hasCover && kind != Kind.VIDEO) {
@@ -585,14 +671,9 @@ public class SiteController {
         User viewer = current(auth);
         service.incrementView(post, viewer);
         model.addAttribute("post", post);
-        boolean publiclyCacheableImages = post.getReview() == Review.APPROVED
-                && post.getVisibility() == Visibility.PUBLIC;
         List<String> imageUrls = new ArrayList<>();
         for (int index = 0; index < post.getImageKeys().size(); index++) {
-            String key = post.getImageKeys().get(index);
-            String imageUrl = publiclyCacheableImages
-                    ? files.temporaryUrl(key, 1800).orElse(null) : null;
-            imageUrls.add(imageUrl == null ? "/posts/" + post.getId() + "/images/" + index : imageUrl);
+            imageUrls.add(postImageUrl(post, index));
         }
         model.addAttribute("imageUrls", imageUrls);
         model.addAttribute("postDateLabel", postDateLabel(post));
@@ -618,6 +699,25 @@ public class SiteController {
             @RequestParam String body) {
         service.comment(current(auth), id, parentId, body);
         return "redirect:/posts/" + id;
+    }
+
+    @PostMapping(value = "/posts/{id}/like", headers = "X-Post-Interaction=fragment", produces = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<?> likeAsync(Authentication auth, @PathVariable Long id) {
+        User user = current(auth);
+        Post post = service.visiblePost(user, id);
+        boolean liked = service.toggleLike(user, id);
+        return ResponseEntity.ok(java.util.Map.of("liked", liked, "likeCount", postLikes.countByPost(post)));
+    }
+
+    @PostMapping(value = "/posts/{id}/comments", headers = "X-Post-Interaction=fragment", produces = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<?> commentAsync(Authentication auth, @PathVariable Long id,
+            @RequestParam(required = false) Long parentId, @RequestParam String body) {
+        User user = current(auth);
+        Post post = service.visiblePost(user, id);
+        Comment comment = service.comment(user, id, parentId, body);
+        return ResponseEntity.ok(java.util.Map.of("id", comment.getId(), "parentId", parentId == null ? 0L : parentId,
+                "author", user.getUsername(), "body", comment.getBody(), "createdAt", comment.getCreatedAt().toString(),
+                "commentCount", comments.countByPost(post)));
     }
 
     @PostMapping("/posts/{id}/delete")
@@ -724,6 +824,16 @@ public class SiteController {
             throw new IllegalArgumentException("图片不存在");
         }
         String key = post.getImageKeys().get(index);
+        if (post.getReview() == Review.APPROVED && post.getVisibility() == Visibility.PUBLIC) {
+            var directUrl = files.temporaryUrl(key, 1800);
+            if (directUrl.isPresent()) {
+                return ResponseEntity.status(HttpStatus.FOUND)
+                        .location(java.net.URI.create(directUrl.get()))
+                        .cacheControl(CacheControl.maxAge(java.time.Duration.ofMinutes(5)).cachePrivate())
+                        .varyBy(HttpHeaders.COOKIE)
+                        .build();
+            }
+        }
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())
                 .header(HttpHeaders.CONTENT_DISPOSITION, "inline")
@@ -943,8 +1053,18 @@ public class SiteController {
                 || !group.getAvatarType().matches("image/(png|jpeg|webp)")) {
             throw new NoSuchElementException("群组头像不存在");
         }
+        CacheControl avatarCache = CacheControl.maxAge(java.time.Duration.ofMinutes(5)).cachePrivate();
+        var directUrl = files.temporaryUrl(group.getAvatarKey(), 1800);
+        if (directUrl.isPresent()) {
+            return ResponseEntity.status(HttpStatus.FOUND)
+                    .location(java.net.URI.create(directUrl.get()))
+                    .cacheControl(avatarCache)
+                    .varyBy(HttpHeaders.COOKIE)
+                    .build();
+        }
         return ResponseEntity.ok()
-                .cacheControl(CacheControl.noStore())
+                .cacheControl(avatarCache)
+                .varyBy(HttpHeaders.COOKIE)
                 .header("X-Content-Type-Options", "nosniff")
                 .contentType(MediaType.parseMediaType(group.getAvatarType()))
                 .body(files.load(group.getAvatarKey()));

@@ -9,10 +9,14 @@
                 <div class="actions"><a class="btn" th:href="@{/posts/new(kind='DISCUSSION')}"><i class="fa fa-pencil-square-o" aria-hidden="true"></i> 发帖</a></div>
             </div>
             <p class="success-banner" th:if="${param.published}">帖子已提交，审核通过后将出现在推荐列表中。</p>
+            <script th:if="${showLoginWelcome}">
+                alert("这里是Aola Star Lab，是一个奥拉星怀旧社区网站，目前包括发布文章、发布视频、资源下载等功能，后续会持续更新，感谢大家的支持！开发者：Jasonare");
+            </script>
             <section class="recommended-feed" aria-label="帖子列表">
                 <div id="feed-cards" th:fragment="feedCards" th:attr="data-cursor=${nextCursor},data-has-more=${feedHasMore}">
                     <article class="feed-card" th:each="p : ${feedPosts}">
                         <div class="feed-source">
+                            <span class="feed-pin-badge" th:if="${p.recommendedPinned}"><i class="fa fa-thumb-tack" aria-hidden="true"></i> 置顶</span>
                             <img class="feed-group-mark" th:if="${p.group.avatarKey != null}"
                                  th:src="@{/groups/{id}/avatar(id=${p.group.id})}" alt="" loading="lazy" decoding="async">
                             <span class="feed-group-mark" th:unless="${p.group.avatarKey != null}" aria-hidden="true">✦</span>
@@ -23,14 +27,19 @@
                         </div>
                         <a class="feed-card-main" th:href="@{/posts/{id}(id=${p.id})}">
                             <h2 th:text="${p.title}"></h2><p class="feed-summary" th:text="${feedSummaries[p.id]}"></p>
-                            <img class="feed-image" th:if="${!#lists.isEmpty(p.imageKeys)}" th:src="@{/posts/{id}/images/0(id=${p.id})}" alt="帖子首张图片" loading="lazy" decoding="async">
+                            <img class="feed-image" th:if="${!#lists.isEmpty(p.imageKeys)}" th:src="@{${feedImageUrls[p.id]}}" alt="帖子首张图片" loading="lazy" decoding="async">
                         </a>
                         <div class="feed-card-footer">
                             <span class="feed-activity" th:text="${#temporals.format(feedActivity[p.id], 'yyyy-MM-dd HH:mm')}"></span>
                             <form class="feed-like-form" th:action="@{/posts/{id}/like(id=${p.id})}" method="post">
+                                <input type="hidden" name="_csrf" th:value="${_csrf.token}">
                                 <button class="feed-action feed-like-button" type="submit" th:attr="aria-label=|点赞，当前 ${feedLikeCounts[p.id]} 个赞|"><i class="fa fa-thumbs-o-up" aria-hidden="true"></i><span th:text="|${feedLikeCounts[p.id]} 点赞|"></span></button>
                             </form>
                             <a class="feed-action" th:href="@{/posts/{id}(id=${p.id})} + '#comments'" aria-label="查看评论并参与讨论"><i class="fa fa-commenting-o" aria-hidden="true"></i><span th:text="|${feedCommentCounts[p.id]} 评论|"></span></a>
+                            <form class="feed-pin-form" th:if="${isAdmin}" th:action="@{/recommended/{id}/pin(id=${p.id})}" method="post">
+                                <input type="hidden" name="_csrf" th:value="${_csrf.token}">
+                                <button class="feed-action" type="submit" th:attr="aria-label=${p.recommendedPinned ? '取消帖子置顶' : '置顶帖子'}"><i class="fa fa-thumb-tack" aria-hidden="true"></i><span th:text="${p.recommendedPinned ? '取消置顶' : '置顶'}"></span></button>
+                            </form>
                         </div>
                     </article>
                     <p class="empty" th:if="${#lists.isEmpty(feedPosts)}">还没有已审核的帖子，来发第一篇吧。</p>
@@ -42,6 +51,31 @@
         </main>
         <script th:inline="javascript">
             (() => {
+                const csrfToken = document.querySelector('.feed-like-form input[name="_csrf"]')?.value || '';
+                const csrfHeader = 'X-CSRF-TOKEN';
+                document.getElementById('feed-cards')?.addEventListener('submit', async event => {
+                    const form = event.target;
+                    if (!form.matches('.feed-like-form')) return;
+                    event.preventDefault();
+                    const button = form.querySelector('button');
+                    const label = button.querySelector('span');
+                    button.disabled = true;
+                    try {
+                        const response = await fetch(form.action, {
+                            method: 'POST',
+                            headers: { [csrfHeader]: csrfToken, 'X-Post-Interaction': 'fragment' }
+                        });
+                        const result = await response.json();
+                        if (!response.ok) throw new Error(result.message || '点赞失败，请稍后重试。');
+                        label.textContent = `${result.likeCount} 点赞`;
+                        button.setAttribute('aria-label', `点赞，当前 ${result.likeCount} 个赞`);
+                        button.setAttribute('aria-pressed', String(result.liked));
+                    } catch (error) {
+                        button.title = error.message || '网络异常，点赞未能完成。';
+                    } finally {
+                        button.disabled = false;
+                    }
+                });
                 const list = document.getElementById('feed-cards');
                 const sentinel = document.getElementById('feed-sentinel');
                 const status = document.getElementById('feed-status');

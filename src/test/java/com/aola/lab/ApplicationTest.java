@@ -4,6 +4,7 @@ import com.aola.lab.Model.Folder;
 import com.aola.lab.Model.Friendship;
 import com.aola.lab.Model.Kind;
 import com.aola.lab.Model.Post;
+import com.aola.lab.Model.PlatformGroup;
 import com.aola.lab.Model.PostLike;
 import com.aola.lab.Model.ResourceFile;
 import com.aola.lab.Model.Review;
@@ -71,7 +72,7 @@ class ApplicationTest {
     Repositories.PostLikes postLikes;
     @Autowired
     Folders folders;
-    @Autowired
+    @org.springframework.test.context.bean.override.mockito.MockitoSpyBean
     FileStore files;
     @Autowired
     Repositories.Groups groups;
@@ -79,6 +80,17 @@ class ApplicationTest {
     private User author;
     private User other;
     private User admin;
+
+    // These MVC fixtures contain MP4 boxes but no decodable video track.
+    private void stubVideoTranscode() throws Exception {
+        var process = org.mockito.Mockito.mock(Process.class);
+        org.mockito.Mockito.when(process.waitFor(500, java.util.concurrent.TimeUnit.MILLISECONDS)).thenReturn(true);
+        org.mockito.Mockito.doAnswer(invocation -> {
+            java.nio.file.Files.copy(invocation.<java.nio.file.Path>getArgument(0),
+                    invocation.<java.nio.file.Path>getArgument(1), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            return process;
+        }).when(files).startVideoTranscode(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+    }
 
     @BeforeEach
     void setup() {
@@ -220,6 +232,15 @@ class ApplicationTest {
                     .content(directory.toString())).andExpect(status().isOk()).andExpect(jsonPath("$.version").value(4));
             mvc.perform(put(contentPath, subfolderId).with(adminSession).with(csrf()).contentType("application/json")
                     .content("{\"version\":4,\"blocks\":[]}")).andExpect(status().isBadRequest());
+            String signedImage = "https://cdn.example.test/guide.png";
+            org.mockito.Mockito.doReturn(java.util.Optional.of(signedImage)).when(files).temporaryUrl(fileKey, 1800);
+            mvc.perform(get("/guides/images/{id}", imageId))
+                    .andExpect(status().is3xxRedirection())
+                    .andExpect(header().string("Location", org.hamcrest.Matchers.not(signedImage)));
+            mvc.perform(get("/guides/images/{id}", imageId).with(reader)).andExpect(status().isFound())
+                    .andExpect(header().string("Location", signedImage))
+                    .andExpect(header().string("Cache-Control", org.hamcrest.Matchers.containsString("max-age=300")));
+            org.mockito.Mockito.doReturn(java.util.Optional.empty()).when(files).temporaryUrl(fileKey, 1800);
             mvc.perform(get("/guides/images/{id}", imageId).with(reader)).andExpect(status().isOk())
                     .andExpect(content().contentType("image/png")).andExpect(content().bytes(png.getBytes()));
         } finally {
@@ -246,10 +267,18 @@ class ApplicationTest {
                     .andExpect(header().string("Location", "/admin?tab=groups-tab"));
             entityManager.flush();
             assertThat(group.getAvatarType()).isEqualTo("image/png");
+            org.mockito.Mockito.doReturn(java.util.Optional.of("https://cdn.example.test/image.png"))
+                    .when(files).temporaryUrl(group.getAvatarKey(), 1800);
             var discussion = createPost(Review.APPROVED, Visibility.PUBLIC);
             discussion.setKind(Kind.DISCUSSION);
             discussion.setGroup(group);
+            String postImageKey = "cos/discussion.png";
+            String signedPostImage = "https://cdn.example.test/discussion.png";
+            discussion.setOrderedImageLists(java.util.List.of(postImageKey), java.util.List.of("image/png"));
             posts.saveAndFlush(discussion);
+            Long discussionId = discussion.getId();
+            org.mockito.Mockito.doReturn(java.util.Optional.of(signedPostImage))
+                    .when(files).temporaryUrl(postImageKey, 1800);
             discussion = createPost(Review.APPROVED, Visibility.PUBLIC);
             discussion.setKind(Kind.DISCUSSION);
             discussion.setGroup(fallbackGroup);
@@ -261,11 +290,26 @@ class ApplicationTest {
                     .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
             assertThat(page).contains("class=\"group-switch-option-label\"", "class=\"group-switch-icon\" src=\"" + path,
                     "class=\"group-switch-icon group-switch-placeholder\"");
+            mvc.perform(get("/lab/groups/{id}/avatar", groupId).contextPath("/lab").with(reader))
+                    .andExpect(status().isFound())
+                    .andExpect(header().string("Location", "https://cdn.example.test/image.png"))
+                    .andExpect(header().string("Cache-Control", org.hamcrest.Matchers.containsString("max-age=300")));
             String batch = mvc.perform(get("/lab/recommended/api").contextPath("/lab").with(reader))
                     .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
             assertThat(page).contains("<img class=\"feed-group-mark\" src=\"" + path + "\"");
             assertThat(batch).contains("<img class=\"feed-group-mark\" src=\"" + path + "\"",
-                    "<span class=\"feed-group-mark\" aria-hidden=\"true\">");
+                    "<span class=\"feed-group-mark\" aria-hidden=\"true\">", signedPostImage);
+            assertThat(page).contains(signedPostImage);
+            mvc.perform(get("/posts/{id}/images/0", discussionId).with(reader))
+                    .andExpect(status().isFound())
+                    .andExpect(header().string("Location", signedPostImage));
+            Post restricted = posts.findById(discussionId).orElseThrow();
+            restricted.setReview(Review.PENDING);
+            posts.saveAndFlush(restricted);
+            mvc.perform(get("/posts/{id}/images/0", discussionId).with(reader))
+                    .andExpect(status().isForbidden())
+                    .andExpect(header().doesNotExist("Location"));
+            org.mockito.Mockito.doReturn(java.util.Optional.empty()).when(files).temporaryUrl(group.getAvatarKey(), 1800);
             mvc.perform(get(path).contextPath("/lab").with(reader)).andExpect(status().isOk())
                     .andExpect(content().contentType("image/png")).andExpect(content().bytes(image));
         } finally {
@@ -273,6 +317,57 @@ class ApplicationTest {
                 files.delete(group.getAvatarKey());
             }
         }
+    }
+
+    @Test
+    void asyncPostInteractionsReturnStateAndKeepPageRenderedInPlace() throws Exception {
+        Post post = createPost(Review.APPROVED, Visibility.PUBLIC);
+        String detail = mvc.perform(get("/posts/{id}", post.getId()).with(user("other").roles("USER")))
+                .andExpect(status().isOk())
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("class=\"like-form\"")))
+                .andReturn().getResponse().getContentAsString();
+        assertThat(detail.indexOf("class=\"post-engagement\"")).isGreaterThan(detail.indexOf("内容"));
+        assertThat(detail).contains("name=\"_csrf\"");
+        mvc.perform(post("/posts/{id}/like", post.getId()).with(user("other").roles("USER")).with(csrf())
+                        .header("X-Post-Interaction", "fragment"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.liked").value(true)).andExpect(jsonPath("$.likeCount").value(1));
+        mvc.perform(post("/posts/{id}/comments", post.getId()).with(user("other").roles("USER")).with(csrf())
+                        .header("X-Post-Interaction", "fragment").param("body", "不刷新页面的评论"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.author").value("other"))
+                .andExpect(jsonPath("$.body").value("不刷新页面的评论")).andExpect(jsonPath("$.commentCount").value(1));
+    }
+
+    @Test
+    void administratorCanPinAndUnpinDiscussionFromRecommendedFeed() throws Exception {
+        PlatformGroup group = new PlatformGroup();
+        group.setName("置顶测试群组");
+        Post discussion = createPost(Review.APPROVED, Visibility.PUBLIC);
+        discussion.setKind(Kind.DISCUSSION);
+        discussion.setGroup(groups.save(group));
+        posts.saveAndFlush(discussion);
+
+        var administrator = user(admin.getUsername()).roles("ADMIN");
+        var reader = user(other.getUsername()).roles("USER");
+        String pinUrl = "/recommended/" + discussion.getId() + "/pin";
+        mvc.perform(get("/recommended").with(administrator))
+                .andExpect(status().isOk())
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("action=\"" + pinUrl + "\"")))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("aria-label=\"置顶帖子\"")));
+        mvc.perform(get("/recommended").with(reader))
+                .andExpect(status().isOk())
+                .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString(pinUrl))));
+        mvc.perform(post(pinUrl).with(reader).with(csrf())).andExpect(status().isForbidden());
+        mvc.perform(post(pinUrl).with(administrator)).andExpect(status().isForbidden());
+        mvc.perform(post(pinUrl).with(administrator).with(csrf()))
+                .andExpect(status().is3xxRedirection())
+                .andExpect(header().string("Location", "/recommended"));
+        assertThat(posts.findById(discussion.getId()).orElseThrow().isRecommendedPinned()).isTrue();
+        mvc.perform(get("/recommended").with(administrator))
+                .andExpect(status().isOk())
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("aria-label=\"取消帖子置顶\"")))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("class=\"feed-pin-badge\"")));
+        mvc.perform(post(pinUrl).with(administrator).with(csrf())).andExpect(status().is3xxRedirection());
+        assertThat(posts.findById(discussion.getId()).orElseThrow().isRecommendedPinned()).isFalse();
     }
 
     @Test
@@ -510,11 +605,11 @@ class ApplicationTest {
         org.springframework.mock.web.MockHttpSession session =
                 (org.springframework.mock.web.MockHttpSession) loginResult.getRequest().getSession(false);
         assertThat(session.getAttribute("showLoginWelcome")).isEqualTo(true);
-        mvc.perform(get("/").session(session))
+        mvc.perform(get("/recommended").session(session))
                 .andExpect(status().isOk())
                 .andExpect(content().string(org.hamcrest.Matchers.containsString(
                         "这里是Aola Star Lab，是一个奥拉星怀旧社区网站，目前包括发布文章、发布视频、资源下载等功能，后续会持续更新，感谢大家的支持！开发者：Jasonare")));
-        mvc.perform(get("/").session(session))
+        mvc.perform(get("/recommended").session(session))
                 .andExpect(status().isOk())
                 .andExpect(content().string(org.hamcrest.Matchers.not(
                         org.hamcrest.Matchers.containsString("alert(\"这里是Aola Star Lab"))));
@@ -564,6 +659,9 @@ class ApplicationTest {
 
     @Test
     void blogImagesCanBeAddedRetainedAndRemovedFromEditor() throws Exception {
+        PlatformGroup group = new PlatformGroup();
+        group.setName("测试群组");
+        groups.saveAndFlush(group);
         byte[] pngBytes = new byte[]{(byte) 137, 80, 78, 71, 13, 10, 26, 10, 1};
         MockMultipartFile firstImage = new MockMultipartFile("files", "first.png", "image/png", pngBytes);
         MockMultipartFile secondImage = new MockMultipartFile("files", "second.png", "image/png", pngBytes);
@@ -632,6 +730,9 @@ class ApplicationTest {
         blog.getImageKeys().add("legacy-second");
         blog.getImageTypes().add("image/jpeg");
         posts.saveAndFlush(blog);
+        PlatformGroup group = new PlatformGroup();
+        group.setName("排序测试群组");
+        blog.setGroup(groups.saveAndFlush(group));
         Long id = blog.getId();
         entityManager.clear();
         assertThat(posts.findById(id).orElseThrow().getOrderedImages()).isNull();
@@ -664,14 +765,19 @@ class ApplicationTest {
 
     @Test
     void videoEndpointSupportsByteRangesAfterVisibilityCheck() throws Exception {
+        stubVideoTranscode();
         byte[] videoBytes = new byte[]{0, 0, 0, 16, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm', 1, 2, 3, 4,
                 0, 0, 0, 9, 'm', 'd', 'a', 't', 5,
                 0, 0, 0, 8, 'm', 'o', 'o', 'v'};
         int videoLength = videoBytes.length;
         FileStore.Stored stored = files.save(new MockMultipartFile("file", "clip.mp4", "video/mp4", videoBytes), "video");
         videoBytes = java.nio.file.Files.readAllBytes(files.load(stored.key()).getFile().toPath());
+        PlatformGroup videoGroup = new PlatformGroup();
+        videoGroup.setName("Range测试群组");
+        videoGroup = groups.saveAndFlush(videoGroup);
         Post video = createPost(Review.APPROVED, Visibility.PUBLIC);
         video.setKind(Kind.VIDEO);
+        video.setGroup(videoGroup);
         video.setFileKey(stored.key());
         video.setFileType(stored.type());
         byte[] coverBytes = {(byte) 137, 80, 78, 71, 13, 10, 26, 10, 1};
@@ -697,7 +803,11 @@ class ApplicationTest {
         } finally {
             files.delete(cover.key());
         }
-        mvc.perform(get("/posts?kind=VIDEO").with(user("author").roles("USER")))
+        var videoSession = new org.springframework.mock.web.MockHttpSession();
+        mvc.perform(post("/switch-group").session(videoSession).with(user("author")).with(csrf())
+                        .param("groupId", videoGroup.getId().toString()))
+                .andExpect(status().is3xxRedirection());
+        mvc.perform(get("/posts?kind=VIDEO").session(videoSession).with(user("author").roles("USER")))
                 .andExpect(status().isOk())
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("/posts/" + video.getId() + "/cover")))
                 .andExpect(content().string(org.hamcrest.Matchers.not(
@@ -785,7 +895,7 @@ class ApplicationTest {
 
     @Test
     void uploadSizeLimitsAreCategorySpecific() {
-        long videoLimit = 250L * 1024 * 1024;
+        long videoLimit = 5L * 1024 * 1024 * 1024;
         long resourceLimit = 5L * 1024 * 1024 * 1024;
         MockMultipartFile oversizedVideo = new MockMultipartFile("file", "large.mp4", "video/mp4",
                 new byte[1]) {
@@ -802,7 +912,7 @@ class ApplicationTest {
             }
         };
         assertThatThrownBy(() -> files.save(oversizedVideo, "video"))
-                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("250MB");
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("5GB");
         assertThatThrownBy(() -> files.save(oversizedResource, "resource"))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("5GB");
     }
@@ -968,10 +1078,15 @@ class ApplicationTest {
 
     @Test
     void contentAndResourceWorkflows() throws Exception {
+        PlatformGroup group = new PlatformGroup();
+        group.setName("测试群组");
+        groups.saveAndFlush(group);
         mvc.perform(multipart("/posts/save").with(user("author").roles("USER")).with(csrf()).param("kind", "BLOG")
                 .param("title", "奥拉星新篇").param("body", "你好").param("visibility", "PUBLIC"))
                 .andExpect(status().is3xxRedirection());
         Post blog = posts.findAll().get(0);
+        assertThat(jdbc.queryForObject("SELECT group_id FROM posts WHERE id = ?", Long.class, blog.getId()))
+                .isEqualTo(group.getId());
         assertThat(blog.getReview()).isEqualTo(Review.PENDING);
         mvc.perform(post("/admin/review/{id}", blog.getId()).with(user("adminuser").roles("ADMIN")).with(csrf())
                 .param("approve", "true"))
@@ -995,26 +1110,47 @@ class ApplicationTest {
         mvc.perform(get("/posts").with(user("other").roles("USER")).param("q", "奥拉星"))
                 .andExpect(status().isOk())
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("奥拉星新篇")));
-        mvc.perform(multipart("/posts/save").file(blogImage).with(user("author").roles("USER")).with(csrf())
+        PlatformGroup editedBlogGroup = new PlatformGroup();
+        editedBlogGroup.setName("文章编辑群组");
+        groups.saveAndFlush(editedBlogGroup);
+        var blogSession = new org.springframework.mock.web.MockHttpSession();
+        mvc.perform(post("/switch-group").session(blogSession).with(user("author")).with(csrf())
+                        .param("groupId", editedBlogGroup.getId().toString()))
+                .andExpect(status().is3xxRedirection());
+        mvc.perform(multipart("/posts/save").file(blogImage).session(blogSession)
+                .with(user("author").roles("USER")).with(csrf())
                 .param("id", blog.getId().toString()).param("kind", "BLOG").param("title", "奥拉星新篇")
                 .param("body", "你好").param("visibility", "PUBLIC"))
                 .andExpect(status().is3xxRedirection());
+        posts.flush();
+        assertThat(jdbc.queryForObject("SELECT group_id FROM posts WHERE id = ?", Long.class, blog.getId()))
+                .isEqualTo(editedBlogGroup.getId());
         mvc.perform(get("/posts/{id}/edit", blog.getId()).with(user("author").roles("USER")))
                 .andExpect(status().isOk())
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("/posts/" + blog.getId() + "/images/0")));
+        stubVideoTranscode();
         MockMultipartFile video = new MockMultipartFile("files", "demo.mp4", "video/mp4",
                 new byte[]{0, 0, 0, 16, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm', 1, 2, 3, 4,
                         0, 0, 0, 9, 'm', 'd', 'a', 't', 5, 0, 0, 0, 8, 'm', 'o', 'o', 'v'});
         Tag videoTag = new Tag();
         videoTag.setName("攻略");
         videoTag = tags.saveAndFlush(videoTag);
-        mvc.perform(multipart("/posts/save").file(video).with(user("author").roles("USER")).with(csrf())
+        PlatformGroup videoGroup = new PlatformGroup();
+        videoGroup.setName("切换后的群组");
+        groups.saveAndFlush(videoGroup);
+        var groupSession = new org.springframework.mock.web.MockHttpSession();
+        mvc.perform(post("/switch-group").session(groupSession).with(user("author")).with(csrf())
+                        .param("groupId", videoGroup.getId().toString()))
+                .andExpect(status().is3xxRedirection());
+        mvc.perform(multipart("/posts/save").file(video).session(groupSession).with(user("author").roles("USER")).with(csrf())
                 .param("kind", "VIDEO").param("title", "视频").param("visibility", "PUBLIC")
                 .param("tagIds", videoTag.getId().toString()))
                 .andExpect(status().is3xxRedirection());
         Post taggedVideo = posts.findAll().stream().filter(post -> post.getKind() == Kind.VIDEO)
                 .findFirst().orElseThrow();
         assertThat(taggedVideo.getTags()).extracting(Tag::getName).containsExactly("攻略");
+        assertThat(jdbc.queryForObject("SELECT group_id FROM posts WHERE id = ?", Long.class, taggedVideo.getId()))
+                .isEqualTo(videoGroup.getId());
         Post videoPost = posts.findAll().stream().filter(post -> post.getKind() == Kind.VIDEO).findFirst().orElseThrow();
         String existingVideoKey = videoPost.getFileKey();
         mvc.perform(get("/posts/{id}/edit", videoPost.getId()).with(user("author").roles("USER")))
@@ -1076,6 +1212,7 @@ class ApplicationTest {
 
     @Test
     void deletingPostRemovesInteractionsAndFilesOnlyAfterCommit() throws Exception {
+        stubVideoTranscode();
         var image = files.save(new MockMultipartFile("file", "image.png", "image/png",
                 new byte[]{(byte) 137, 80, 78, 71, 13, 10, 26, 10, 1}), "image");
         var video = files.save(new MockMultipartFile("file", "clip.mp4", "video/mp4",
@@ -1174,6 +1311,23 @@ class ApplicationTest {
             config = @org.springframework.test.context.jdbc.SqlConfig(transactionMode =
                     org.springframework.test.context.jdbc.SqlConfig.TransactionMode.ISOLATED))
     void chroniclePageUsesSharedNavigationAndScopedStaticAssets() throws Exception {
+        mvc.perform(get("/chronicle/year").param("year", "2012").with(user("author").roles("USER")))
+                .andExpect(status().isNotFound());
+        jdbc.update("UPDATE chronicle_snapshot SET nodes_json = ? WHERE id = 1", """
+                [
+                  {"year":"2012","title":"星际回忆","yabi":"代表角色","description":"节点简介","detail":"第一段详情 <b>原文</b>"},
+                  {"year":"2012","title":"同年其他节点","yabi":"","description":"旧节点只有简介"},
+                  {"year":"2013","title":"不同年份节点","yabi":"","description":"不应显示"}
+                ]
+                """);
+        String yearPage = mvc.perform(get("/lab/chronicle/year").contextPath("/lab").param("year", "2012")
+                        .with(user("author").roles("USER")))
+                .andExpect(status().isOk())
+                .andExpect(view().name("chronicle-year"))
+                .andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        assertThat(yearPage).contains("星际回忆", "代表角色", "节点简介", "第一段详情 &lt;b&gt;原文&lt;/b&gt;",
+                "同年其他节点", "旧节点只有简介", "href=\"/lab/chronicle\"").doesNotContain("不同年份节点");
+        mvc.perform(get("/chronicle/year").param("year", "2012")).andExpect(status().is3xxRedirection());
         mvc.perform(get("/chronicle").with(user("author").roles("USER")))
                 .andExpect(status().isOk())
                 .andExpect(view().name("chronicle"))
@@ -1185,10 +1339,9 @@ class ApplicationTest {
         mvc.perform(get("/chronicle/app.js")).andExpect(status().is3xxRedirection());
         mvc.perform(get("/lab/chronicle").contextPath("/lab").with(user("author").roles("USER")))
                 .andExpect(status().isOk())
-                .andExpect(content().string(org.hamcrest.Matchers.containsString("/lab/chronicle/assets/title-source.png")))
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("data-asset-base=\"/lab/chronicle/\"")))
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("/lab/chronicle/nodes.js")));
-        for (String asset : new String[]{"assets/sky.png", "assets/card.png", "assets/emblem.png", "assets/title-source.png", "nodes.js"}) {
+        for (String asset : new String[]{"assets/sky.png", "assets/card.png", "assets/emblem.png", "nodes.js"}) {
             mvc.perform(get("/lab/chronicle/" + asset).contextPath("/lab").with(user("author").roles("USER")))
                     .andExpect(status().isOk());
         }
