@@ -81,8 +81,7 @@ public class SiteController {
 
     public SiteController(LabService service, Users users, Logs logs, Friendships friends, Posts posts, Tags tags,
             Comments comments, PostLikes postLikes, Folders folders, Resources resources, Groups groups, FileStore files,
-            JdbcTemplate jdbc, ChronicleController chronicle) {
-            NotificationService notificationService, JdbcTemplate jdbc) {
+            JdbcTemplate jdbc, ChronicleController chronicle, NotificationService notificationService) {
         this.service = service;
         this.users = users;
         this.logs = logs;

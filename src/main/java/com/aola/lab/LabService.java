@@ -264,6 +264,7 @@ public class LabService {
             User originalAuthor = parent.getAuthor();
             notificationService.comment(p, originalAuthor, user, c);
         }
+        return c;
     }
 
     public boolean toggleLike(User user, Long postId) {
