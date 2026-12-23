@@ -700,7 +700,7 @@ class ApplicationTest {
                 .andExpect(status().is3xxRedirection())
                 .andExpect(header().string("Location", "/recommended"))
                 .andReturn();
-        mvc.perform(get("/").session((org.springframework.mock.web.MockHttpSession) login.getRequest().getSession(false)))
+        mvc.perform(get("/dashboard").session((org.springframework.mock.web.MockHttpSession) login.getRequest().getSession(false)))
                 .andExpect(status().isOk())
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("奥拉伙伴123")));
         mvc.perform(post("/register").with(csrf()).param("username", "奥拉!伙伴")
@@ -1258,7 +1258,7 @@ class ApplicationTest {
         mvc.perform(post("/posts/{id}/like", blog.getId()).with(user("other").roles("USER")).with(csrf()))
                 .andExpect(status().is3xxRedirection());
         assertThat(blog.getViewCount()).isEqualTo(1);
-        mvc.perform(get("/").with(user("author").roles("USER")))
+        mvc.perform(get("/dashboard").with(user("author").roles("USER")))
                 .andExpect(status().isOk())
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("作品总浏览")));
         MockMultipartFile blogImage = new MockMultipartFile("files", "cover.png", "image/png",
@@ -1527,7 +1527,7 @@ class ApplicationTest {
 
     @Test
     void dashboardRendersDonationDialogAndServesQrCode() throws Exception {
-        mvc.perform(get("/lab/").contextPath("/lab").with(user("author").roles("USER")))
+        mvc.perform(get("/lab/dashboard").contextPath("/lab").with(user("author").roles("USER")))
                 .andExpect(status().isOk())
                 .andExpect(view().name("dashboard"))
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("id=\"donate-open\"")))
@@ -1548,9 +1548,12 @@ class ApplicationTest {
     @Test
     void pagesRenderForAuthenticatedUsers() throws Exception {
         createPost(Review.APPROVED, Visibility.PUBLIC);
-        for (String path : new String[]{"/", "/friends", "/posts", "/posts/new", "/resources", "/chronicle"}) {
+        for (String path : new String[]{"/dashboard", "/friends", "/posts", "/posts/new", "/resources", "/chronicle"}) {
             mvc.perform(get(path).with(user("author").roles("USER"))).andExpect(status().isOk());
         }
+        mvc.perform(get("/").with(user("author").roles("USER")))
+                .andExpect(status().is3xxRedirection())
+                .andExpect(header().string("Location", "/recommended"));
         mvc.perform(get("/admin").with(user("adminuser").roles("ADMIN"))).andExpect(status().isOk());
         mvc.perform(get("/login")).andExpect(status().isOk());
     }

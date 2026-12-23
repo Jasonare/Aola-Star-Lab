@@ -9,7 +9,7 @@
             <div class="success-banner" th:if="${param.published}">
                 <span>发布成功，内容已提交审核。</span>
                 <span class="error" th:if="${param.coverWarning}">未能自动截取视频首帧。你可以编辑作品并手动上传封面。</span>
-                <a class="btn btn-secondary btn-sm" th:href="@{/}">返回工作台</a>
+                <a class="btn btn-secondary btn-sm" th:href="@{/dashboard}">返回工作台</a>
             </div>
             <article>
                 <h1 th:text="${post.title}"></h1>

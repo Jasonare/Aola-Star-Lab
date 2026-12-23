@@ -212,6 +212,11 @@ public class SiteController {
     }
 
     @GetMapping("/")
+    public String home() {
+        return "redirect:/recommended";
+    }
+
+    @GetMapping("/dashboard")
     public String dashboard(Authentication auth, jakarta.servlet.http.HttpServletRequest request, Model model) {
         User user = current(auth);
         Long gid = currentGroupId(model);
