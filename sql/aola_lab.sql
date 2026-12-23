@@ -81,6 +81,7 @@ CREATE TABLE `posts` (
     `ordered_images` TEXT,
     `view_count` BIGINT NOT NULL DEFAULT 0,
     `recommended_pinned` BIT NOT NULL DEFAULT 0,
+    `activity_points_awarded` BIT NOT NULL DEFAULT 0,
     `group_id` BIGINT,
     `created_at` DATETIME(6) NOT NULL,
     `updated_at` DATETIME(6) NOT NULL,
