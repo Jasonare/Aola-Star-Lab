@@ -81,6 +81,10 @@ class ApplicationTest {
     BotContentService botContentService;
     @Autowired
     BotProperties botProperties;
+    @Autowired
+    Repositories.ActivityScores activityScores;
+    @Autowired
+    Repositories.ActivityRedeemCodes activityRedeemCodes;
 
     private User author;
     private User other;
@@ -1541,5 +1545,40 @@ class ApplicationTest {
         }
         mvc.perform(get("/admin").with(user("adminuser").roles("ADMIN"))).andExpect(status().isOk());
         mvc.perform(get("/login")).andExpect(status().isOk());
+    }
+
+    @Test
+    void activityRedeemCodeCanOnlyBeUsedOnce() throws Exception {
+        String code = service.issueRedeemCode("author", "活动奖励");
+        mvc.perform(post("/activities/redeem").with(user("author").roles("USER")).with(csrf())
+                        .param("redeemCode", code))
+                .andExpect(status().is3xxRedirection())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.flash()
+                        .attribute("activityRedeemSuccess", "兑换成功，积分已计入排行榜。"));
+        mvc.perform(post("/activities/redeem").with(user("author").roles("USER")).with(csrf())
+                        .param("redeemCode", code))
+                .andExpect(status().is3xxRedirection())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.flash()
+                        .attribute("activityRedeemError", "该兑换码已使用"));
+        assertThat(activityRedeemCodes.findByRedeemCode(code).orElseThrow().getRedeemedAt()).isNotNull();
+        com.aola.lab.Model.ActivityScore score = activityScores
+                .findByActivityKeyAndUser("双dan活动", author).orElseThrow();
+        assertThat(score.getRedeemPoints()).isEqualTo(250L);
+        assertThat(score.getTotalPoints()).isEqualTo(250L);
+    }
+
+    @Test
+    void activityRedeemCodeIsBoundToOwnerAndRejectsReuse() {
+        String code = service.issueRedeemCode("author", "活动奖励");
+        assertThatThrownBy(() -> service.redeemActivityPoints(other, code))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("该兑换码不属于当前登录用户");
+        assertThat(activityRedeemCodes.findByRedeemCode(code).orElseThrow().getRedeemedAt()).isNull();
+        assertThat(service.redeemActivityPoints(author, code)).isEqualTo(250L);
+        assertThatThrownBy(() -> service.redeemActivityPoints(author, code))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("该兑换码已使用");
+        assertThat(activityScores.findByActivityKeyAndUser("双dan活动", author).orElseThrow().getTotalPoints())
+                .isEqualTo(250L);
     }
 }

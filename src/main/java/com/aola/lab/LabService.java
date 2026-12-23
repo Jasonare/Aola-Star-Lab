@@ -318,7 +318,7 @@ public class LabService {
         if (redeemCode == null || redeemCode.isBlank()) {
             throw new IllegalArgumentException("兑换码不能为空");
         }
-        ActivityRedeemCode code = activityRedeemCodes.findByRedeemCode(redeemCode.trim())
+        ActivityRedeemCode code = activityRedeemCodes.findByRedeemCodeForUpdate(redeemCode.trim())
                 .orElseThrow(() -> new IllegalArgumentException("兑换码无效"));
         if (!code.getUser().getId().equals(user.getId())) {
             throw new IllegalArgumentException("该兑换码不属于当前登录用户");
@@ -333,12 +333,13 @@ public class LabService {
                     created.setUser(user);
                     return created;
                 });
+        java.time.LocalDateTime now = java.time.LocalDateTime.now();
+        code.setRedeemedAt(now);
+        activityRedeemCodes.saveAndFlush(code);
         score.setRedeemPoints(score.getRedeemPoints() + 250);
         score.setTotalPoints(score.getGeneralPoints() + score.getRedeemPoints());
-        score.setUpdatedAt(java.time.LocalDateTime.now());
-        code.setRedeemedAt(java.time.LocalDateTime.now());
+        score.setUpdatedAt(now);
         activityScores.save(score);
-        activityRedeemCodes.save(code);
         return score.getTotalPoints();
     }
 

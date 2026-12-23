@@ -29,7 +29,7 @@
                 </div>
                 <div class="activity-redeem-box">
                     <h3>积分兑换</h3>
-                    <p class="muted">输入兑换码，系统会根据当前登录账号验证归属。</p>
+                    <p class="muted">输入兑换码，每个兑换码仅可兑换一次，兑换后获得 250 活动积分；系统会根据当前登录账号验证归属。</p>
                     <form th:action="@{/activities/redeem}" method="post" class="activity-redeem-form">
                         <input type="text" name="redeemCode" placeholder="兑换码" required autocomplete="off">
                         <button type="submit">兑换</button>
