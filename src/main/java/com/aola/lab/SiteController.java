@@ -257,7 +257,8 @@ public class SiteController {
         model.addAttribute("activityPage", currentPage);
         model.addAttribute("activityTotalPages", totalPages);
         model.addAttribute("activityTotalUsers", total);
-        model.addAttribute("activityEndDate", "2027-01-10");
+        model.addAttribute("activityStartDate", LabService.ACTIVITY_START_DATE.toString());
+        model.addAttribute("activityEndDate", LabService.ACTIVITY_END_DATE.toString());
         model.addAttribute("activeActivityTab", "双dan活动");
         return "activities";
     }

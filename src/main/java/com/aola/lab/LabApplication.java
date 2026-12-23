@@ -12,4 +12,9 @@ public class LabApplication {
     public static void main(String[] args) {
         SpringApplication.run(LabApplication.class, args);
     }
+
+    @org.springframework.context.annotation.Bean
+    public java.time.Clock clock() {
+        return java.time.Clock.systemDefaultZone();
+    }
 }

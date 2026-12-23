@@ -33,7 +33,8 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @Transactional
 public class LabService {
-    private static final java.time.LocalDate ACTIVITY_END_DATE = java.time.LocalDate.of(2027, 1, 10);
+    public static final java.time.LocalDate ACTIVITY_START_DATE = java.time.LocalDate.of(2026, 12, 28);
+    public static final java.time.LocalDate ACTIVITY_END_DATE = java.time.LocalDate.of(2027, 1, 10);
 
     private final Users users;
     private final ActivityScores activityScores;
@@ -47,12 +48,14 @@ public class LabService {
     private final InteractionNotifications interactionNotifications;
     private final PasswordEncoder encoder;
     private final FileStore files;
+    private final java.time.Clock clock;
     private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(LabService.class);
 
     public LabService(Users users, ActivityScores activityScores, ActivityRedeemCodes activityRedeemCodes,
             Friendships friendships, Posts posts, Tags tags, Comments comments, PostLikes postLikes,
             NotificationService notificationService,
-            InteractionNotifications interactionNotifications, PasswordEncoder encoder, FileStore files) {
+            InteractionNotifications interactionNotifications, PasswordEncoder encoder, FileStore files,
+            java.time.Clock clock) {
         this.users = users;
         this.activityScores = activityScores;
         this.activityRedeemCodes = activityRedeemCodes;
@@ -65,6 +68,11 @@ public class LabService {
         this.interactionNotifications = interactionNotifications;
         this.encoder = encoder;
         this.files = files;
+        this.clock = clock;
+    }
+
+    private java.time.LocalDate activityToday() {
+        return java.time.LocalDate.now(clock);
     }
 
     public User user(String name) {
@@ -254,7 +262,8 @@ public class LabService {
     }
 
     private void awardActivityPoints(Post post, java.time.LocalDateTime now) {
-        if (now.toLocalDate().isAfter(ACTIVITY_END_DATE)) {
+        java.time.LocalDate activityDay = activityToday();
+        if (activityDay.isBefore(ACTIVITY_START_DATE) || activityDay.isAfter(ACTIVITY_END_DATE)) {
             return;
         }
         User author = post.getAuthor();
@@ -295,7 +304,11 @@ public class LabService {
     }
 
     public String issueRedeemCode(String username, String redeemType) {
-        if (java.time.LocalDate.now().isAfter(ACTIVITY_END_DATE)) {
+        java.time.LocalDate today = activityToday();
+        if (today.isBefore(ACTIVITY_START_DATE)) {
+            throw new IllegalArgumentException("活动未开始，暂不能生成兑换码");
+        }
+        if (today.isAfter(ACTIVITY_END_DATE)) {
             throw new IllegalArgumentException("活动已结束，不能再生成兑换码");
         }
         User user = users.findByUsername(username == null ? "" : username.trim())
@@ -316,7 +329,11 @@ public class LabService {
     }
 
     public long redeemActivityPoints(User user, String redeemCode) {
-        if (java.time.LocalDate.now().isAfter(ACTIVITY_END_DATE)) {
+        java.time.LocalDate today = activityToday();
+        if (today.isBefore(ACTIVITY_START_DATE)) {
+            throw new IllegalArgumentException("活动未开始，暂不能兑换积分");
+        }
+        if (today.isAfter(ACTIVITY_END_DATE)) {
             throw new IllegalArgumentException("活动已结束，不能再兑换积分");
         }
         if (redeemCode == null || redeemCode.isBlank()) {

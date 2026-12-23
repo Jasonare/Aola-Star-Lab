@@ -75,6 +75,8 @@ class ApplicationTest {
     Folders folders;
     @org.springframework.test.context.bean.override.mockito.MockitoSpyBean
     FileStore files;
+    @org.springframework.test.context.bean.override.mockito.MockitoSpyBean
+    java.time.Clock clock;
     @Autowired
     Repositories.Groups groups;
     @Autowired
@@ -602,6 +604,12 @@ class ApplicationTest {
         assertThat(fallback).contains("站内找到这些相关内容", "蓝宝石讨论", "http://example.test/posts/9");
         String missing = botService.reply(1, 2, "没有的内容");
         assertThat(missing).contains("暂时没有找到", "http://example.test");
+    }
+
+    private void fixActivityDate(String date) {
+        java.time.Instant instant = java.time.LocalDate.parse(date)
+                .atTime(12, 0).atZone(java.time.ZoneId.systemDefault()).toInstant();
+        org.mockito.Mockito.doReturn(instant).when(clock).instant();
     }
 
     private Post createPost(Review status, Visibility visibility) {
@@ -1549,6 +1557,7 @@ class ApplicationTest {
 
     @Test
     void activityRedeemCodeCanOnlyBeUsedOnce() throws Exception {
+        fixActivityDate("2026-12-29");
         String code = service.issueRedeemCode("author", "活动奖励");
         mvc.perform(post("/activities/redeem").with(user("author").roles("USER")).with(csrf())
                         .param("redeemCode", code))
@@ -1569,6 +1578,7 @@ class ApplicationTest {
 
     @Test
     void activityRedeemCodeIsBoundToOwnerAndRejectsReuse() {
+        fixActivityDate("2026-12-29");
         String code = service.issueRedeemCode("author", "活动奖励");
         assertThatThrownBy(() -> service.redeemActivityPoints(other, code))
                 .isInstanceOf(IllegalArgumentException.class)
@@ -1584,6 +1594,7 @@ class ApplicationTest {
 
     @Test
     void activityRedeemCodeOnlyIssuedOncePerUserAndType() throws Exception {
+        fixActivityDate("2026-12-29");
         String first = mvc.perform(get("/api/activity/redeem-code")
                         .param("username", "author").param("type", "AUR"))
                 .andExpect(status().isOk())
@@ -1604,5 +1615,41 @@ class ApplicationTest {
                 .andReturn().getResponse().getContentAsString();
         assertThat(anotherUser).isNotBlank().isNotEqualTo(first);
         assertThat(activityRedeemCodes.findAll()).hasSize(3);
+    }
+
+    @Test
+    void activityNotStartedRejectsRedeemCodeAndRedeem() {
+        fixActivityDate("2026-12-29");
+        String code = service.issueRedeemCode("author", "活动奖励");
+        fixActivityDate("2026-12-27");
+        assertThatThrownBy(() -> service.issueRedeemCode("author", "AUR"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("活动未开始，暂不能生成兑换码");
+        assertThatThrownBy(() -> service.redeemActivityPoints(author, code))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("活动未开始，暂不能兑换积分");
+        assertThat(activityScores.findByActivityKeyAndUser("双dan活动", author)).isEmpty();
+    }
+
+    @Test
+    void activityPointsNotAwardedBeforeStartDate() {
+        fixActivityDate("2026-12-27");
+        Post p = createPost(Review.PENDING, Visibility.PUBLIC);
+        service.review(p.getId(), true, null);
+        assertThat(posts.findById(p.getId()).orElseThrow().getReview()).isEqualTo(Review.APPROVED);
+        assertThat(posts.findById(p.getId()).orElseThrow().isActivityPointsAwarded()).isFalse();
+        assertThat(activityScores.findByActivityKeyAndUser("双dan活动", author)).isEmpty();
+    }
+
+    @Test
+    void activityPointsAwardedOnStartDate() {
+        fixActivityDate("2026-12-28");
+        Post p = createPost(Review.PENDING, Visibility.PUBLIC);
+        service.review(p.getId(), true, null);
+        assertThat(posts.findById(p.getId()).orElseThrow().isActivityPointsAwarded()).isTrue();
+        com.aola.lab.Model.ActivityScore score = activityScores
+                .findByActivityKeyAndUser("双dan活动", author).orElseThrow();
+        assertThat(score.getGeneralPoints()).isEqualTo(20L);
+        assertThat(score.getTotalPoints()).isEqualTo(20L);
     }
 }
