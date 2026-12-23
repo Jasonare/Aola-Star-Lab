@@ -1581,4 +1581,28 @@ class ApplicationTest {
         assertThat(activityScores.findByActivityKeyAndUser("双dan活动", author).orElseThrow().getTotalPoints())
                 .isEqualTo(250L);
     }
+
+    @Test
+    void activityRedeemCodeOnlyIssuedOncePerUserAndType() throws Exception {
+        String first = mvc.perform(get("/api/activity/redeem-code")
+                        .param("username", "author").param("type", "AUR"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(first).isNotBlank();
+        mvc.perform(get("/api/activity/redeem-code")
+                        .param("username", "author").param("type", "AUR"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(""));
+        String anotherType = mvc.perform(get("/api/activity/redeem-code")
+                        .param("username", "author").param("type", "BUR"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(anotherType).isNotBlank().isNotEqualTo(first);
+        String anotherUser = mvc.perform(get("/api/activity/redeem-code")
+                        .param("username", "other").param("type", "AUR"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(anotherUser).isNotBlank().isNotEqualTo(first);
+        assertThat(activityRedeemCodes.findAll()).hasSize(3);
+    }
 }

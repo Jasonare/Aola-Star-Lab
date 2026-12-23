@@ -335,7 +335,10 @@ public class Model {
     }
 
     @Entity(name = "ActivityRedeemCode")
-    @Table(name = "activity_redeem_codes", uniqueConstraints = @UniqueConstraint(columnNames = "redeem_code"), indexes = {
+    @Table(name = "activity_redeem_codes", uniqueConstraints = {
+            @UniqueConstraint(columnNames = "redeem_code"),
+            @UniqueConstraint(columnNames = {"user_id", "redeem_type"})
+    }, indexes = {
             @jakarta.persistence.Index(name = "idx_redeem_user_type", columnList = "user_id, redeem_type")
     })
     @Getter

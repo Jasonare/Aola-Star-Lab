@@ -300,12 +300,16 @@ public class LabService {
         }
         User user = users.findByUsername(username == null ? "" : username.trim())
                 .orElseThrow(() -> new IllegalArgumentException("用户不存在"));
-        if (redeemType == null || redeemType.isBlank() || redeemType.length() > 80) {
+        String type = redeemType == null ? "" : redeemType.trim();
+        if (type.isBlank() || type.length() > 80) {
             throw new IllegalArgumentException("兑换码TYPE无效");
+        }
+        if (activityRedeemCodes.findByUserAndRedeemTypeForUpdate(user, type).isPresent()) {
+            return "";
         }
         ActivityRedeemCode code = new ActivityRedeemCode();
         code.setUser(user);
-        code.setRedeemType(redeemType.trim());
+        code.setRedeemType(type);
         code.setRedeemCode(java.util.UUID.randomUUID().toString().replace("-", ""));
         activityRedeemCodes.saveAndFlush(code);
         return code.getRedeemCode();

@@ -166,6 +166,11 @@ public class Repositories {
         @Lock(LockModeType.PESSIMISTIC_WRITE)
         @Query("select c from ActivityRedeemCode c where c.redeemCode = :redeemCode")
         Optional<ActivityRedeemCode> findByRedeemCodeForUpdate(@Param("redeemCode") String redeemCode);
+
+        @Lock(LockModeType.PESSIMISTIC_WRITE)
+        @Query("select c from ActivityRedeemCode c where c.user = :user and c.redeemType = :redeemType")
+        Optional<ActivityRedeemCode> findByUserAndRedeemTypeForUpdate(@Param("user") User user,
+                @Param("redeemType") String redeemType);
     }
 
     public interface InteractionNotifications extends JpaRepository<com.aola.lab.Model.InteractionNotification, Long> {
