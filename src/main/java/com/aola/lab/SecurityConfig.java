@@ -5,6 +5,8 @@ import com.aola.lab.Model.User;
 import com.aola.lab.Repositories.Logs;
 import com.aola.lab.Repositories.Users;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import jakarta.servlet.http.HttpSession;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -26,6 +28,8 @@ import org.springframework.security.web.authentication.WebAuthenticationDetails;
 
 @Configuration
 public class SecurityConfig {
+    private static final long LOGIN_MAX_AGE_MILLIS = 7L * 24 * 60 * 60 * 1000;
+    private static final String LOGIN_AT_SESSION_ATTRIBUTE = SecurityConfig.class.getName() + ".loginAt";
     static final String ADMIN_USERNAME = "aolaAdmin";
     static final String ADMIN_PASSWORD = "aolaResource";
     static final String ADMIN_VERIFICATION_CODE = "5aWl5ouJ5pif5oCA5pen6LWE5rqQ5pW05ZCI";
@@ -64,6 +68,18 @@ public class SecurityConfig {
                             jakarta.servlet.FilterChain chain) throws jakarta.servlet.ServletException, java.io.IOException {
                         Authentication auth = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
                         if (auth != null && auth.getPrincipal() instanceof AccountDetails details) {
+                            jakarta.servlet.http.HttpSession session = request.getSession(false);
+                            Object loginAt = session == null ? null : session.getAttribute(LOGIN_AT_SESSION_ATTRIBUTE);
+                            if (loginAt instanceof Long startedAt
+                                    && System.currentTimeMillis() - startedAt >= LOGIN_MAX_AGE_MILLIS) {
+                                new org.springframework.security.web.authentication.logout.SecurityContextLogoutHandler()
+                                        .logout(request, response, auth);
+                                chain.doFilter(request, response);
+                                return;
+                            }
+                            if (session != null && loginAt == null) {
+                                session.setAttribute(LOGIN_AT_SESSION_ATTRIBUTE, System.currentTimeMillis());
+                            }
                             User current = users.findById(details.id).orElse(null);
                             if (current == null || !current.getUsername().equals(details.getUsername())
                                     || current.getSecurityVersion() != details.securityVersion) {
@@ -76,6 +92,7 @@ public class SecurityConfig {
                 }, org.springframework.security.web.access.intercept.AuthorizationFilter.class)
                 .authorizeHttpRequests(auth -> auth
                 .requestMatchers("/css/**", "/images/**", "/login", "/register", "/error").permitAll()
+                .requestMatchers(HttpMethod.GET, "/api/activity/redeem-code").permitAll()
                 .requestMatchers("/recommended", "/recommended/api/**").authenticated()
                 .requestMatchers("/admin/**").hasRole("ADMIN")
                 .requestMatchers(HttpMethod.PUT, "/chronicle/api", "/guides/api", "/guides/api/directory",
@@ -104,9 +121,15 @@ public class SecurityConfig {
                             response.setContentType("application/json;charset=UTF-8");
                             response.getWriter().write("{\"message\":\"请求校验失败，请刷新页面后重试。\"}");
                         }))
+                .rememberMe(remember -> remember
+                        .key("aola-star-lab-remember-me-v1")
+                        .alwaysRemember(true)
+                        .tokenValiditySeconds(7 * 24 * 60 * 60)
+                        .userDetailsService(userDetailsService(users)))
                 .formLogin(form -> form.loginPage("/login").authenticationDetailsSource(detailsSource)
                 .successHandler((request, response, auth) -> {
                     User user = users.findByUsername(auth.getName()).orElseThrow();
+                    request.getSession(true).setAttribute(LOGIN_AT_SESSION_ATTRIBUTE, System.currentTimeMillis());
                     LoginLog log = new LoginLog();
                     log.setUser(user);
                     logs.save(log);

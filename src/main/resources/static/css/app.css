@@ -535,6 +535,7 @@ dialog:not(.article-lightbox) { background: var(--surface); color: var(--ink); b
     .header-inner { gap: .4rem; }
     .primary-nav { justify-content: flex-start; align-items: stretch; visibility: hidden; }
     .primary-nav.nav-open { visibility: visible; }
+    .primary-nav .message-nav-link { justify-content: flex-start; }
     .group-switch-name { max-width: clamp(3rem, 17vw, 6rem); }
     .group-switch-form { position: fixed; top: 3.9rem; inset-inline-end: .6rem; }
 }
@@ -699,6 +700,33 @@ dialog:not(.article-lightbox) { background: var(--surface); color: var(--ink); b
 @media (max-width: 880px) {
     .guide-body .primary-nav { justify-content: flex-start; }
 }
+/* 活动排名。 */
+.activity-center { width: min(100% - 2.5rem, 70rem); padding-top: 2.3rem; }
+.activity-tabs { display: flex; gap: .35rem; margin-bottom: 1rem; padding: .3rem; border-radius: 10px; background: var(--paper-recessed); }
+.activity-tab { display: inline-flex; min-height: 2.6rem; align-items: center; padding: .55rem 1rem; border-radius: 8px; color: var(--ink-soft); font-weight: 800; }
+.activity-tab.is-active { background: var(--cyan-soft); color: var(--cyan-dark); }
+.activity-panel { padding: 1.25rem 1.5rem; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); }
+.activity-panel-heading { display: flex; align-items: end; justify-content: space-between; gap: 1rem; padding-bottom: 1rem; border-bottom: 1px solid var(--line); }
+.activity-panel-heading h2 { margin: 0; font-family: var(--display-font); }
+.activity-panel-heading .eyebrow { margin: 0 0 .3rem; }
+.activity-rules { display: flex; flex-wrap: wrap; gap: .5rem; margin: 1rem 0; color: var(--ink-soft); font-size: .82rem; }
+.activity-rules span { padding: .35rem .6rem; border-radius: 999px; background: var(--paper-raised); }
+.activity-table-wrap { overflow-x: auto; }
+.activity-table { min-width: 48rem; }
+.activity-redeem-box { margin: 1rem 0; padding: 1rem; border: 1px solid var(--line); border-radius: 10px; background: var(--paper-raised); }
+.activity-redeem-box h3 { margin: 0 0 .25rem; }
+.activity-redeem-form { display: flex; flex-wrap: wrap; gap: .6rem; margin-top: .8rem; }
+.activity-redeem-form input { min-width: 12rem; flex: 1; }
+.activity-redeem-form button { white-space: nowrap; }
+.activity-redeem-box .success, .activity-redeem-box .error { margin: .7rem 0 0; }
+.activity-table th:first-child, .activity-table td:first-child { width: 5rem; text-align: center; }
+.activity-table td { height: 3.4rem; }
+.activity-points { color: var(--cyan-dark); font-size: 1.08rem; }
+.activity-empty { padding: 4rem 1rem; color: var(--ink-soft); text-align: center; }
+.activity-empty i { margin-bottom: 1rem; color: var(--cyan); font-size: 2.1rem; }
+.activity-empty h2 { margin: 0 0 .4rem; font-family: var(--display-font); }
+.activity-empty p { margin: 0; }
+
 /* 消息中心沿用纸面、砖红强调与衬线标题。 */
 .notification-badge {
     display: inline-grid;
@@ -715,8 +743,8 @@ dialog:not(.article-lightbox) { background: var(--surface); color: var(--ink); b
     font-variant-numeric: tabular-nums;
 }
 .notification-badge[hidden] { display: none; }
-.message-nav-link { display: inline-flex; align-items: center; justify-content: center; gap: .35rem; }
-.message-nav-link .notification-badge { margin-left: .1rem; }
+.message-nav-link { display: inline-flex; align-items: center; gap: .35rem; }
+.message-nav-link .notification-badge { flex: none; margin-left: .1rem; }
 .message-center { width: min(100% - 2.5rem, 70rem); padding-top: 2.3rem; }
 .message-heading { margin-bottom: 1.5rem; }
 .message-heading .eyebrow { margin-bottom: .55rem; color: var(--cyan-dark); }
@@ -759,6 +787,12 @@ dialog:not(.article-lightbox) { background: var(--surface); color: var(--ink); b
 .post-share-note { flex-basis: 100%; font-size: .82rem; }
 .post-copy-status { color: var(--cyan-dark); font-size: .88rem; }
 @media (max-width: 700px) {
+    .activity-center { width: min(100% - 1.2rem, 70rem); padding-top: 1rem; }
+    .activity-panel { padding: 1rem; }
+    .activity-panel-heading { align-items: start; flex-direction: column; }
+    .activity-table { min-width: 48rem; }
+    .activity-redeem-form { flex-direction: column; }
+    .activity-redeem-form input, .activity-redeem-form button { width: 100%; min-width: 0; }
     .message-center { width: min(100% - 1.2rem, 70rem); }
     .message-layout { grid-template-columns: minmax(0, 1fr); }
     .message-tabs { position: static; flex-direction: row; flex-wrap: wrap; padding: .6rem; }

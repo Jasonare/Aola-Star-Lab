@@ -790,7 +790,7 @@ class ApplicationTest {
         service.review(p.getId(), false, "请修改");
         assertThat(p.getReview()).isEqualTo(Review.REJECTED);
         assertThat(p.getRejectionReason()).isEqualTo("请修改");
-        service.savePost(p, author, Kind.BLOG, "新标题", "正文", Visibility.PUBLIC, null);
+        service.savePost(p, author, Kind.BLOG, "新标题", "这是用于测试文章重新提交的正文内容，长度超过一百个字符，确保文章正文校验符合正式发布规则。这里继续补充一些内容，避免测试文本过短而被拒绝。abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789测试测试测试", Visibility.PUBLIC, null);
         assertThat(p.getReview()).isEqualTo(Review.PENDING);
         assertThat(p.getRejectionReason()).isNull();
     }
@@ -805,7 +805,9 @@ class ApplicationTest {
         MockMultipartFile secondImage = new MockMultipartFile("files", "second.png", "image/png", pngBytes);
         mvc.perform(multipart("/posts/save").file(firstImage).file(secondImage)
                 .with(user("author").roles("USER")).with(csrf())
-                .param("kind", "BLOG").param("title", "多图文章").param("visibility", "PUBLIC")
+                .param("kind", "BLOG").param("title", "多图文章")
+                .param("body", "这是一篇带图片的测试文章，正文内容超过一百个字符，用于验证图片添加、保留和删除流程不会绕过文章正文长度校验。这里补充更多测试文字以满足发布要求。abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
+                .param("visibility", "PUBLIC")
                 .param("imageSelectionProvided", "true"))
                 .andExpect(status().is3xxRedirection());
         Post blog = posts.findAll().stream().filter(post -> post.getTitle().equals("多图文章")).findFirst().orElseThrow();
@@ -878,6 +880,7 @@ class ApplicationTest {
                 new byte[]{(byte) 137, 80, 78, 71, 13, 10, 26, 10, 1});
         mvc.perform(multipart("/posts/save").file(image).with(user("author").roles("USER")).with(csrf())
                 .param("id", id.toString()).param("kind", "BLOG").param("title", "排序")
+                .param("body", "这是一篇用于验证文章图片排序持久化的测试正文，长度超过一百个字符，确保图片顺序测试不会因为新的文章正文长度规则而失败。这里补充测试内容。")
                 .param("visibility", "PUBLIC").param("imageOrderProvided", "true")
                 .param("imageOrder", "old:1", "new:0", "old:0"))
                 .andExpect(status().is3xxRedirection());
@@ -891,6 +894,7 @@ class ApplicationTest {
         String newKey = reloaded.getImageKeys().get(1);
         mvc.perform(multipart("/posts/save").with(user("author").roles("USER")).with(csrf())
                 .param("id", id.toString()).param("kind", "BLOG").param("title", "排序")
+                .param("body", "这是一篇用于验证文章图片排序持久化的测试正文，长度超过一百个字符，确保图片顺序测试不会因为新的文章正文长度规则而失败。这里补充测试内容。")
                 .param("visibility", "PUBLIC").param("imageOrderProvided", "true")
                 .param("imageOrder", "old:0", "old:0"))
                 .andExpect(status().isBadRequest());
@@ -1220,7 +1224,9 @@ class ApplicationTest {
         group.setName("测试群组");
         groups.saveAndFlush(group);
         mvc.perform(multipart("/posts/save").with(user("author").roles("USER")).with(csrf()).param("kind", "BLOG")
-                .param("title", "奥拉星新篇").param("body", "你好").param("visibility", "PUBLIC"))
+                .param("title", "奥拉星新篇")
+                .param("body", "这是一篇用于验证文章、资源和互动流程的测试正文，长度超过一百个字符，确保文章发布符合正文长度校验，并继续覆盖审核、评论、点赞和浏览等功能。这里补充测试内容。abcdefghijklmnopqrstuvwxyz0123456789")
+                .param("visibility", "PUBLIC"))
                 .andExpect(status().is3xxRedirection());
         Post blog = posts.findAll().get(0);
         assertThat(jdbc.queryForObject("SELECT group_id FROM posts WHERE id = ?", Long.class, blog.getId()))
@@ -1258,7 +1264,8 @@ class ApplicationTest {
         mvc.perform(multipart("/posts/save").file(blogImage).session(blogSession)
                 .with(user("author").roles("USER")).with(csrf())
                 .param("id", blog.getId().toString()).param("kind", "BLOG").param("title", "奥拉星新篇")
-                .param("body", "你好").param("visibility", "PUBLIC"))
+                .param("body", "这是一篇用于验证文章编辑与资源流程的测试正文，长度超过一百个字符，确保编辑文章时仍然遵守正文不得少于一百字的校验规则。这里继续补充测试内容。")
+                .param("visibility", "PUBLIC"))
                 .andExpect(status().is3xxRedirection());
         posts.flush();
         assertThat(jdbc.queryForObject("SELECT group_id FROM posts WHERE id = ?", Long.class, blog.getId()))

@@ -1,5 +1,6 @@
 package com.aola.lab;
 
+import com.aola.lab.Model.ActivityScore;
 import com.aola.lab.Model.Comment;
 import com.aola.lab.Model.Folder;
 import com.aola.lab.Model.InteractionNotification;
@@ -238,6 +239,46 @@ public class SiteController {
             }
         }
         return "/posts/" + post.getId() + "/images/" + index;
+    }
+
+    @GetMapping("/activities")
+    public String activities(@RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "10") int perPage, Model model) {
+        if (perPage != 10) {
+            throw new IllegalArgumentException("活动排名每页固定显示10个用户");
+        }
+        List<ActivityScore> ranking = service.activityRanking("双dan活动");
+        int total = ranking.size();
+        int totalPages = Math.max(1, (total + perPage - 1) / perPage);
+        int currentPage = Math.min(Math.max(page, 1), totalPages);
+        int from = (currentPage - 1) * perPage;
+        int to = Math.min(from + perPage, total);
+        model.addAttribute("activityScores", ranking.subList(from, to));
+        model.addAttribute("activityPage", currentPage);
+        model.addAttribute("activityTotalPages", totalPages);
+        model.addAttribute("activityTotalUsers", total);
+        model.addAttribute("activityEndDate", "2027-01-10");
+        model.addAttribute("activeActivityTab", "双dan活动");
+        return "activities";
+    }
+
+    @GetMapping("/api/activity/redeem-code")
+    @org.springframework.web.bind.annotation.ResponseBody
+    public ResponseEntity<String> issueActivityRedeemCode(@RequestParam String username,
+            @RequestParam("type") String redeemType) {
+        return ResponseEntity.ok(service.issueRedeemCode(username, redeemType));
+    }
+
+    @PostMapping("/activities/redeem")
+    public String redeemActivityPoints(Authentication auth, @RequestParam String redeemCode,
+            org.springframework.web.servlet.mvc.support.RedirectAttributes redirect) {
+        try {
+            service.redeemActivityPoints(current(auth), redeemCode);
+            redirect.addFlashAttribute("activityRedeemSuccess", "兑换成功，积分已计入排行榜。");
+        } catch (IllegalArgumentException e) {
+            redirect.addFlashAttribute("activityRedeemError", e.getMessage());
+        }
+        return "redirect:/activities";
     }
 
     @GetMapping("/messages")

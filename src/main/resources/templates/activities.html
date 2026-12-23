@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="zh-CN" xmlns:th="http://www.thymeleaf.org">
+    <head th:replace="~{layout :: head('活动排名')}"></head>
+    <body class="guide-body">
+        <nav th:replace="~{layout :: nav}"></nav>
+        <main class="activity-center">
+            <header class="page-heading">
+                <div>
+                    <p class="eyebrow">EVENT RANKING</p>
+                    <h1>活动排名</h1>
+                    <p class="muted">按活动积分查看创作者排名，积分越高排名越靠前。积分获取与兑换截止至 <strong th:text="${activityEndDate}">2027-01-10</strong>（含当天）。</p>
+                </div>
+            </header>
+            <div class="activity-tabs" role="tablist" aria-label="活动分类">
+                <a class="activity-tab is-active" role="tab" aria-selected="true" th:href="@{/activities}">双dan活动</a>
+            </div>
+            <section class="activity-panel" aria-labelledby="activity-title">
+                <div class="activity-panel-heading">
+                    <div>
+                        <p class="eyebrow">双dan活动</p>
+                        <h2 id="activity-title">积分排行榜</h2>
+                    </div>
+                    <span class="muted">积分相同按更新时间先后排序</span>
+                </div>
+                <div class="activity-rules">
+                    <span>帖子：每天前 3 个，每个 +5 分</span>
+                    <span>文章：每天第 1 篇 +20 分</span>
+                    <span>视频：每天前 5 个，每个 +30 分</span>
+                </div>
+                <div class="activity-redeem-box">
+                    <h3>积分兑换</h3>
+                    <p class="muted">输入兑换码，系统会根据当前登录账号验证归属。</p>
+                    <form th:action="@{/activities/redeem}" method="post" class="activity-redeem-form">
+                        <input type="text" name="redeemCode" placeholder="兑换码" required autocomplete="off">
+                        <button type="submit">兑换</button>
+                    </form>
+                    <p class="success" th:if="${activityRedeemSuccess}" th:text="${activityRedeemSuccess}"></p>
+                    <p class="error" th:if="${activityRedeemError}" th:text="${activityRedeemError}"></p>
+                </div>
+                <div class="activity-table-wrap" th:if="${!#lists.isEmpty(activityScores)}">
+                    <table class="activity-table">
+                        <thead><tr><th>排名</th><th>用户</th><th>总积分</th><th>通用积分</th><th>兑换积分</th><th>积分更新时间</th></tr></thead>
+                        <tbody>
+                            <tr th:each="score, stat : ${activityScores}">
+                                <td><strong th:text="${(activityPage - 1) * 10 + stat.count}">1</strong></td>
+                                <td th:text="${score.user.username}">用户</td>
+                                <td><strong class="activity-points" th:text="${score.totalPoints}">0</strong></td>
+                                <td th:text="${score.generalPoints}">0</td>
+                                <td th:text="${score.redeemPoints}">0</td>
+                                <td class="muted" th:text="${score.updatedAt == null ? '暂无' : #temporals.format(score.updatedAt, 'yyyy-MM-dd HH:mm')}">暂无</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                    <div class="pagination-controls" th:if="${activityTotalPages > 1}">
+                        <span class="muted" th:text="|第 ${activityPage} / ${activityTotalPages} 页，共 ${activityTotalUsers} 人|">第 1 / 1 页</span>
+                        <div class="pagination-form">
+                            <a class="secondary" th:href="@{/activities(page=${activityPage - 1}, perPage=10)}"
+                               th:classappend="${activityPage <= 1 ? ' disabled' : ''}">上一页</a>
+                            <a class="secondary" th:href="@{/activities(page=${activityPage + 1}, perPage=10)}"
+                               th:classappend="${activityPage >= activityTotalPages ? ' disabled' : ''}">下一页</a>
+                        </div>
+                    </div>
+                </div>
+                <div class="activity-empty" th:unless="${!#lists.isEmpty(activityScores)}">
+                    <i class="fa fa-trophy" aria-hidden="true"></i>
+                    <h2>暂时还没有排名</h2>
+                    <p>发布内容后，符合规则的积分会自动累计。</p>
+                </div>
+            </section>
+        </main>
+    </body>
+</html>

@@ -4,6 +4,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
 
+import com.aola.lab.Model.ActivityRedeemCode;
+import com.aola.lab.Model.ActivityScore;
 import com.aola.lab.Model.Comment;
 import com.aola.lab.Model.Friendship;
 import com.aola.lab.Model.FriendshipStatus;
@@ -14,6 +16,8 @@ import com.aola.lab.Model.Review;
 import com.aola.lab.Model.Tag;
 import com.aola.lab.Model.User;
 import com.aola.lab.Model.Visibility;
+import com.aola.lab.Repositories.ActivityRedeemCodes;
+import com.aola.lab.Repositories.ActivityScores;
 import com.aola.lab.Repositories.Comments;
 import com.aola.lab.Repositories.Friendships;
 import com.aola.lab.Repositories.InteractionNotifications;
@@ -29,7 +33,11 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @Transactional
 public class LabService {
+    private static final java.time.LocalDate ACTIVITY_END_DATE = java.time.LocalDate.of(2027, 1, 10);
+
     private final Users users;
+    private final ActivityScores activityScores;
+    private final ActivityRedeemCodes activityRedeemCodes;
     private final Friendships friendships;
     private final Posts posts;
     private final Tags tags;
@@ -41,10 +49,13 @@ public class LabService {
     private final FileStore files;
     private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(LabService.class);
 
-    public LabService(Users users, Friendships friendships, Posts posts, Tags tags, Comments comments,
-            PostLikes postLikes, NotificationService notificationService,
+    public LabService(Users users, ActivityScores activityScores, ActivityRedeemCodes activityRedeemCodes,
+            Friendships friendships, Posts posts, Tags tags, Comments comments, PostLikes postLikes,
+            NotificationService notificationService,
             InteractionNotifications interactionNotifications, PasswordEncoder encoder, FileStore files) {
         this.users = users;
+        this.activityScores = activityScores;
+        this.activityRedeemCodes = activityRedeemCodes;
         this.friendships = friendships;
         this.posts = posts;
         this.tags = tags;
@@ -203,6 +214,10 @@ public class LabService {
                 || visibility == null) {
             throw new IllegalArgumentException("标题、内容或可见范围无效");
         }
+        if (kind == Kind.BLOG && p.getId() == null && (body == null || body.codePoints()
+                .filter(cp -> !Character.isWhitespace(cp) && !Character.isSpaceChar(cp)).limit(100).count() < 100)) {
+            throw new IllegalArgumentException("正文字数不得少于100个字！");
+        }
         if (p.getId() != null && p.getKind() != kind) {
             throw new IllegalArgumentException("内容类型无效");
         }
@@ -224,6 +239,7 @@ public class LabService {
             throw new IllegalArgumentException("标签不存在");
         }
         p.setTags(new HashSet<>(selected));
+        boolean isNewPost = p.getId() == null;
         if (kind == Kind.DISCUSSION && p.getGroup() == null) {
             throw new IllegalArgumentException("请选择帖子所属群组");
         }
@@ -231,6 +247,122 @@ public class LabService {
             throw new IllegalArgumentException("请上传视频");
         }
         posts.save(p);
+        // 积分必须在内容审核通过后发放；审核操作会在 APPROVED 时调用 awardActivityPoints。
+        if (!isNewPost && p.getReview() == Review.APPROVED && !p.isActivityPointsAwarded()) {
+            awardActivityPoints(p, now);
+        }
+    }
+
+    private void awardActivityPoints(Post post, java.time.LocalDateTime now) {
+        if (now.toLocalDate().isAfter(ACTIVITY_END_DATE)) {
+            return;
+        }
+        User author = post.getAuthor();
+        Kind kind = post.getKind();
+        int points = switch (kind) {
+            case DISCUSSION -> 5;
+            case BLOG -> 20;
+            case VIDEO -> 30;
+        };
+        java.time.LocalDate today = now.toLocalDate();
+        java.time.LocalDateTime start = today.atStartOfDay();
+        long todayCount = posts.countByAuthorAndKindAndReviewAndCreatedAtGreaterThanEqual(author, kind,
+                Review.APPROVED, start);
+        boolean eligible = switch (kind) {
+            case DISCUSSION -> todayCount <= 3;
+            case BLOG -> todayCount <= 1;
+            case VIDEO -> todayCount <= 5;
+        };
+        if (!eligible) {
+            return;
+        }
+        String activityKey = "双dan活动";
+        ActivityScore score = activityScores.findByActivityKeyAndUser(activityKey, author)
+                .orElseGet(() -> {
+                    ActivityScore created = new ActivityScore();
+                    created.setActivityKey(activityKey);
+                    created.setUser(author);
+                    created.setPoints(0);
+                    created.setUpdatedAt(now);
+                    return created;
+                });
+        score.setGeneralPoints(score.getGeneralPoints() + points);
+        score.setTotalPoints(score.getGeneralPoints() + score.getRedeemPoints());
+        score.setUpdatedAt(now);
+        activityScores.save(score);
+        post.setActivityPointsAwarded(true);
+        posts.save(post);
+    }
+
+    public String issueRedeemCode(String username, String redeemType) {
+        if (java.time.LocalDate.now().isAfter(ACTIVITY_END_DATE)) {
+            throw new IllegalArgumentException("活动已结束，不能再生成兑换码");
+        }
+        User user = users.findByUsername(username == null ? "" : username.trim())
+                .orElseThrow(() -> new IllegalArgumentException("用户不存在"));
+        if (redeemType == null || redeemType.isBlank() || redeemType.length() > 80) {
+            throw new IllegalArgumentException("兑换码TYPE无效");
+        }
+        ActivityRedeemCode code = new ActivityRedeemCode();
+        code.setUser(user);
+        code.setRedeemType(redeemType.trim());
+        code.setRedeemCode(java.util.UUID.randomUUID().toString().replace("-", ""));
+        activityRedeemCodes.saveAndFlush(code);
+        return code.getRedeemCode();
+    }
+
+    public long redeemActivityPoints(User user, String redeemCode) {
+        if (java.time.LocalDate.now().isAfter(ACTIVITY_END_DATE)) {
+            throw new IllegalArgumentException("活动已结束，不能再兑换积分");
+        }
+        if (redeemCode == null || redeemCode.isBlank()) {
+            throw new IllegalArgumentException("兑换码不能为空");
+        }
+        ActivityRedeemCode code = activityRedeemCodes.findByRedeemCode(redeemCode.trim())
+                .orElseThrow(() -> new IllegalArgumentException("兑换码无效"));
+        if (!code.getUser().getId().equals(user.getId())) {
+            throw new IllegalArgumentException("该兑换码不属于当前登录用户");
+        }
+        if (code.getRedeemedAt() != null) {
+            throw new IllegalArgumentException("该兑换码已使用");
+        }
+        ActivityScore score = activityScores.findByActivityKeyAndUser("双dan活动", user)
+                .orElseGet(() -> {
+                    ActivityScore created = new ActivityScore();
+                    created.setActivityKey("双dan活动");
+                    created.setUser(user);
+                    return created;
+                });
+        score.setRedeemPoints(score.getRedeemPoints() + 250);
+        score.setTotalPoints(score.getGeneralPoints() + score.getRedeemPoints());
+        score.setUpdatedAt(java.time.LocalDateTime.now());
+        code.setRedeemedAt(java.time.LocalDateTime.now());
+        activityScores.save(score);
+        activityRedeemCodes.save(code);
+        return score.getTotalPoints();
+    }
+
+    public List<ActivityScore> activityRanking(String activityKey) {
+        java.util.Map<Long, ActivityScore> existing = activityScores.findByActivityKeyOrderByTotalPointsDescUpdatedAtAscIdAsc(activityKey)
+                .stream().collect(java.util.stream.Collectors.toMap(score -> score.getUser().getId(), score -> score));
+        List<ActivityScore> ranking = new java.util.ArrayList<>();
+        for (User user : users.findAll()) {
+            if (SecurityConfig.ADMIN_USERNAME.equals(user.getUsername())) {
+                continue;
+            }
+            ActivityScore score = existing.get(user.getId());
+            if (score == null) {
+                score = new ActivityScore();
+                score.setUser(user);
+                score.setActivityKey(activityKey);
+                score.setPoints(0);
+            }
+            ranking.add(score);
+        }
+        ranking.sort(java.util.Comparator.comparingLong(ActivityScore::getPoints).reversed()
+                .thenComparing(ActivityScore::getUpdatedAt, java.util.Comparator.nullsFirst(java.util.Comparator.naturalOrder()))
+                .thenComparing(score -> score.getUser().getId()));
+        return ranking;
     }
 
     public Comment comment(User user, Long postId, Long parentId, String body) {
@@ -339,5 +471,8 @@ public class LabService {
         }
         p.setReview(approve ? Review.APPROVED : Review.REJECTED);
         p.setRejectionReason(approve ? null : reason.trim());
+        if (approve && !p.isActivityPointsAwarded()) {
+            awardActivityPoints(p, java.time.LocalDateTime.now());
+        }
     }
 }

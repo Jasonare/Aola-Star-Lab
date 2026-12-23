@@ -4,6 +4,8 @@ import java.util.List;
 import java.util.Optional;
 import java.time.LocalDateTime;
 
+import com.aola.lab.Model.ActivityRedeemCode;
+import com.aola.lab.Model.ActivityScore;
 import com.aola.lab.Model.Comment;
 import com.aola.lab.Model.Folder;
 import com.aola.lab.Model.Friendship;
@@ -109,6 +111,11 @@ public class Repositories {
 
         long countByAuthorAndKind(User user, Kind kind);
 
+        long countByAuthorAndKindAndCreatedAtGreaterThanEqual(User user, Kind kind, LocalDateTime since);
+
+        long countByAuthorAndKindAndReviewAndCreatedAtGreaterThanEqual(User user, Kind kind,
+                com.aola.lab.Model.Review review, LocalDateTime since);
+
         @Query("select count(p) from Post p where p.author = :user and p.kind = :kind and (p.group.id = :gid or (:gid is null and p.group is null))")
         long countByAuthorAndKindAndGroup(@Param("user") User user, @Param("kind") Kind kind, @Param("gid") Long gid);
     }
@@ -145,6 +152,16 @@ public class Repositories {
         long countByPost(Post post);
 
         long countByPostAuthor(User author);
+    }
+
+    public interface ActivityScores extends JpaRepository<ActivityScore, Long> {
+        Optional<ActivityScore> findByActivityKeyAndUser(String activityKey, User user);
+
+        List<ActivityScore> findByActivityKeyOrderByTotalPointsDescUpdatedAtAscIdAsc(String activityKey);
+    }
+
+    public interface ActivityRedeemCodes extends JpaRepository<ActivityRedeemCode, Long> {
+        Optional<ActivityRedeemCode> findByRedeemCode(String redeemCode);
     }
 
     public interface InteractionNotifications extends JpaRepository<com.aola.lab.Model.InteractionNotification, Long> {

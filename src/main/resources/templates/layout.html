@@ -31,6 +31,7 @@
                         <a th:href="@{/posts(kind='VIDEO')}">视频专区</a>
                         <a th:href="@{/guides}">攻略专区</a>
                         <a th:href="@{/messages}" class="message-nav-link">消息中心<span class="notification-badge" th:if="${unreadNotifications > 0}" th:text="${unreadNotifications}">1</span></a>
+                        <a th:href="@{/activities}">活动排名</a>
                         <a th:href="@{/resources}">资源中心</a>
                         <a th:href="@{/chronicle}">奥拉编年史</a>
                         <a th:if="${currentUser != null and currentUser.admin}" th:href="@{/admin}">管理中心</a>

@@ -170,6 +170,9 @@ public class Model {
         @Column(name = "recommended_pinned", nullable = false)
         private boolean recommendedPinned;
 
+        @Column(name = "activity_points_awarded", nullable = false)
+        private boolean activityPointsAwarded;
+
         @ManyToOne
         @JoinColumn(name = "group_id")
         private PlatformGroup group;
@@ -290,6 +293,70 @@ public class Model {
 
         @Column(nullable = false)
         private LocalDateTime createdAt = LocalDateTime.now();
+    }
+
+    @Entity(name = "ActivityScore")
+    @Table(name = "activity_scores", uniqueConstraints = @UniqueConstraint(columnNames = {"activity_key", "user_id"}), indexes = {
+            @jakarta.persistence.Index(name = "idx_activity_score_rank", columnList = "activity_key, total_points, updated_at")
+    })
+    @Getter
+    @Setter
+    public static class ActivityScore {
+        @Id
+        @GeneratedValue(strategy = GenerationType.IDENTITY)
+        private Long id;
+
+        @ManyToOne(optional = false)
+        @JoinColumn(name = "user_id")
+        private User user;
+
+        @Column(name = "activity_key", nullable = false, length = 40)
+        private String activityKey;
+
+        @Column(name = "total_points", nullable = false)
+        private long totalPoints;
+
+        @Column(name = "general_points", nullable = false)
+        private long generalPoints;
+
+        @Column(name = "redeem_points", nullable = false)
+        private long redeemPoints;
+
+        @Column(name = "updated_at")
+        private LocalDateTime updatedAt;
+
+        public long getPoints() {
+            return totalPoints;
+        }
+
+        public void setPoints(long points) {
+            this.totalPoints = points;
+        }
+    }
+
+    @Entity(name = "ActivityRedeemCode")
+    @Table(name = "activity_redeem_codes", uniqueConstraints = @UniqueConstraint(columnNames = "redeem_code"), indexes = {
+            @jakarta.persistence.Index(name = "idx_redeem_user_type", columnList = "user_id, redeem_type")
+    })
+    @Getter
+    @Setter
+    public static class ActivityRedeemCode {
+        @Id
+        @GeneratedValue(strategy = GenerationType.IDENTITY)
+        private Long id;
+
+        @ManyToOne(optional = false)
+        @JoinColumn(name = "user_id")
+        private User user;
+
+        @Column(name = "redeem_type", nullable = false, length = 80)
+        private String redeemType;
+
+        @Column(name = "redeem_code", nullable = false, unique = true, length = 32)
+        private String redeemCode;
+
+        @Column(name = "redeemed_at")
+        private LocalDateTime redeemedAt;
     }
 
     @Entity(name = "InteractionNotification")
