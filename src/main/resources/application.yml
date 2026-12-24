@@ -45,7 +45,8 @@ app:
     secret-key: ''
   bot:
     enabled: '${BOT_ENABLED:false}'
-    group-id: '${BOT_GROUP_ID:572270040}'
+    channel: '${BOT_CHANNEL:onebot}'
+    group-id: '${BOT_GROUP_ID:1082825670}'
     self-id: '${BOT_SELF_ID:0}'
     cooldown-seconds: 8
     max-results: 5
@@ -53,6 +54,11 @@ app:
     onebot:
       ws-url: '${ONEBOT_WS_URL:ws://127.0.0.1:3001}'
       access-token: '${ONEBOT_ACCESS_TOKEN:}'
+    official:
+      app-id: '${QQBOT_APP_ID:}'
+      app-secret: '${QQBOT_APP_SECRET:}'
+      base-url: '${QQBOT_API_BASE:https://api.bot.qq.com}'
+      group-openid: '${QQBOT_GROUP_OPENID:}'
     llm:
       base-url: '${LLM_BASE_URL:https://api.deepseek.com/v1}'
       api-key: '${LLM_API_KEY:}'

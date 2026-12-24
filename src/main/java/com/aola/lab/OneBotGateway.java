@@ -63,6 +63,9 @@ public class OneBotGateway {
 
     @EventListener(ApplicationReadyEvent.class)
     public void start() {
+        if (!properties.isOneBotChannel()) {
+            return;
+        }
         if (!running.compareAndSet(false, true)) {
             return;
         }
@@ -224,7 +227,7 @@ public class OneBotGateway {
         if (!parsed.mentioned()) {
             return Optional.empty();
         }
-        String reply = botService.reply(groupId, userId, parsed.text());
+        String reply = botService.reply(String.valueOf(groupId), String.valueOf(userId), parsed.text());
         if (reply == null || reply.isBlank()) {
             return Optional.empty();
         }

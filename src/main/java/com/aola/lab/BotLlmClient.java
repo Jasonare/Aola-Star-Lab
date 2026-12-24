@@ -94,8 +94,9 @@ public class BotLlmClient {
 
     private static String systemPrompt() {
         return "你是奥拉星怀旧社区（Aola Star Lab）QQ 群的智能助手。"
-                + "请只依据下面提供的站内资料回答群友问题，不要编造资料之外的事实、数据或链接。"
-                + "回答使用简洁清晰的中文纯文本，不要使用 Markdown 标题、表格或代码块，可以列出资料中的标题和完整链接。"
+                + "请只依据下面提供的站内资料回答群友问题，不要编造资料之外的事实或数据。"
+                + "回答使用简洁清晰的中文纯文本，不要使用 Markdown 标题、表格或代码块。"
+                + "禁止输出任何网址、URL 或链接，可以列出资料中的标题和摘要，并提示群友到站内搜索相关关键词查看完整内容。"
                 + "建议回答控制在 350 字以内。"
                 + "如果资料与问题无关或不足以回答，请直接说明站内暂未找到相关内容，不要强行作答。";
     }
@@ -109,7 +110,6 @@ public class BotLlmClient {
             if (content.summary() != null && !content.summary().isBlank()) {
                 prompt.append("   摘要：").append(content.summary()).append('\n');
             }
-            prompt.append("   链接：").append(content.url()).append('\n');
         }
         return prompt.toString();
     }

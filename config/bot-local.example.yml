@@ -1,0 +1,29 @@
+# 本地 QQ 群机器人配置示例（请复制为 config/bot-local.yml 后填写真实值，勿提交真实密钥）
+app:
+  bot:
+    enabled: true
+    # 接入通道：official 为 QQ 官方开放平台机器人；onebot 为 NapCat 等 OneBot v11 实现
+    channel: official
+    group-id: 1082825670
+    # 机器人自己的 QQ 号；仅 OneBot 使用，留 0 时从事件 self_id 获取
+    self-id: 0
+    cooldown-seconds: 8
+    max-results: 5
+    public-url: http://106.54.208.184:8082
+    onebot:
+      # NapCat / Lagrange.OneBot 等 OneBot v11 正向 WebSocket 地址
+      ws-url: ws://127.0.0.1:3001
+      access-token: ''
+    official:
+      # QQ 开放平台机器人凭证
+      app-id: ''
+      app-secret: ''
+      base-url: https://api.bot.qq.com
+      # 机器人被 @ 后会把收到的群 group_openid 写入日志，将该值填入此处后重启即可启用回复
+      group-openid: ''
+    llm:
+      base-url: https://api.deepseek.com/v1
+      api-key: ''
+      model: deepseek-chat
+      timeout-seconds: 30
+      max-tokens: 600
