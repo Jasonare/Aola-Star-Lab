@@ -16,6 +16,9 @@ public class BotProperties {
     private int cooldownSeconds = 8;
     private int maxResults = 5;
     private String publicUrl = "http://106.54.208.184:8082";
+    /** 活动期内每天定时向群里推送双dan活动积分榜前 10 名。 */
+    private boolean rankingAnnouncementEnabled = true;
+    private String rankingAnnouncementCron = "0 0 10,22 * * *";
     private OneBot onebot = new OneBot();
     private Official official = new Official();
     private Llm llm = new Llm();

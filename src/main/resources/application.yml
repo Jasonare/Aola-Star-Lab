@@ -51,6 +51,8 @@ app:
     cooldown-seconds: 8
     max-results: 5
     public-url: '${APP_PUBLIC_URL:http://106.54.208.184:8082}'
+    ranking-announcement-enabled: '${BOT_RANKING_ANNOUNCEMENT_ENABLED:true}'
+    ranking-announcement-cron: '${BOT_RANKING_ANNOUNCEMENT_CRON:0 0 10,22 * * *}'
     onebot:
       ws-url: '${ONEBOT_WS_URL:ws://127.0.0.1:3001}'
       access-token: '${ONEBOT_ACCESS_TOKEN:}'

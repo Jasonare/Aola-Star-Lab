@@ -166,6 +166,21 @@ public class OfficialQqApi {
                 || content == null || content.isBlank()) {
             return false;
         }
+        return sendGroup(groupOpenid, msgId, content);
+    }
+
+    /**
+     * 发送群聊主动消息（不携带 msg_id）。需要群主在群机器人资料卡中开启“机器人主动在群聊内发言”开关，
+     * 受主动消息频控限制；content 中不应包含链接。
+     */
+    public boolean sendGroupActiveMessage(String groupOpenid, String content) {
+        if (groupOpenid == null || groupOpenid.isBlank() || content == null || content.isBlank()) {
+            return false;
+        }
+        return sendGroup(groupOpenid, "", content);
+    }
+
+    private boolean sendGroup(String groupOpenid, String msgId, String content) {
         String text = truncate(content.strip(), MAX_MESSAGE_CODE_POINTS);
         String token;
         try {
@@ -174,13 +189,14 @@ public class OfficialQqApi {
             LOGGER.warn("发送 QQ 群消息前获取凭证失败：{}", exception.getMessage());
             return false;
         }
+        boolean passive = msgId != null && !msgId.isBlank();
         SendResult first = postMessage(groupOpenid, msgId, text, token);
         if (first.tokenExpired()) {
             try {
                 String refreshed = forceRefreshAccessToken();
                 SendResult second = postMessage(groupOpenid, msgId, text, refreshed);
                 if (!second.success()) {
-                    LOGGER.warn("QQ 群消息发送失败：errCode={}，message={}", second.errCode(), second.message());
+                    logSendFailure(passive, second);
                 }
                 return second.success();
             } catch (RuntimeException exception) {
@@ -189,9 +205,18 @@ public class OfficialQqApi {
             }
         }
         if (!first.success()) {
-            LOGGER.warn("QQ 群消息发送失败：errCode={}，message={}", first.errCode(), first.message());
+            logSendFailure(passive, first);
         }
         return first.success();
+    }
+
+    private void logSendFailure(boolean passive, SendResult result) {
+        String hint = "";
+        if (!passive && "40034105".equals(result.errCode())) {
+            hint = "（需群主在群机器人资料卡中开启“机器人主动在群聊内发言”开关）";
+        }
+        LOGGER.warn("QQ 群{}消息发送失败：errCode={}，message={}{}",
+                passive ? "被动" : "主动", result.errCode(), result.message(), hint);
     }
 
     private SendResult postMessage(String groupOpenid, String msgId, String content, String token) {
@@ -199,8 +224,10 @@ public class OfficialQqApi {
             ObjectNode payload = mapper.createObjectNode();
             payload.put("msg_type", 0);
             payload.put("content", content);
-            payload.put("msg_id", msgId);
-            payload.put("msg_seq", 1);
+            if (msgId != null && !msgId.isBlank()) {
+                payload.put("msg_id", msgId);
+                payload.put("msg_seq", 1);
+            }
             String encodedGroup = URLEncoder.encode(groupOpenid, StandardCharsets.UTF_8);
             HttpRequest request = HttpRequest.newBuilder(resolve("/v2/groups/" + encodedGroup + "/messages"))
                     .timeout(Duration.ofSeconds(15))

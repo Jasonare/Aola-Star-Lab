@@ -262,11 +262,20 @@ public class OneBotGateway {
         return new Parsed(mentioned, text.toString().trim());
     }
 
-    private void sendGroupMessage(long groupId, String text) {
+    /** 向配置的白名单群发送一条文本消息（用于定时推送排行榜等主动消息）。 */
+    public boolean sendGroupMessageToConfiguredGroup(String text) {
+        long groupId = properties.getGroupId();
+        if (groupId <= 0 || text == null || text.isBlank()) {
+            return false;
+        }
+        return sendGroupMessage(groupId, text.strip());
+    }
+
+    private boolean sendGroupMessage(long groupId, String text) {
         WebSocket current = socket;
         if (!connected || current == null) {
             LOGGER.warn("OneBot 未连接，跳过发送群消息");
-            return;
+            return false;
         }
         try {
             ObjectNode action = mapper.createObjectNode();
@@ -282,8 +291,10 @@ public class OneBotGateway {
                 LOGGER.warn("发送 OneBot 群消息失败：{}", rootCauseName(error));
                 return null;
             });
+            return true;
         } catch (Exception exception) {
             LOGGER.warn("构造 OneBot 群消息失败：{}", exception.getClass().getSimpleName());
+            return false;
         }
     }
 

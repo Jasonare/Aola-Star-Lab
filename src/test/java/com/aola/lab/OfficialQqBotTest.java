@@ -153,6 +153,36 @@ class OfficialQqBotTest {
         }
     }
 
+    @Test
+    void officialApiSendsActiveGroupMessageWithoutMsgId() throws Exception {
+        AtomicReference<String> sendBody = new AtomicReference<>();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/app/getAppAccessToken", exchange -> {
+            exchange.getRequestBody().readAllBytes();
+            respond(exchange, 200, "{\"access_token\":\"token-1\",\"expires_in\":\"7200\"}");
+        });
+        server.createContext("/v2/groups/GROUP_OPENID/messages", exchange -> {
+            sendBody.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            respond(exchange, 200, "{\"id\":\"active-1\"}");
+        });
+        server.start();
+        try {
+            BotProperties properties = new BotProperties();
+            properties.getOfficial().setAppId("app-1");
+            properties.getOfficial().setAppSecret("secret-1");
+            properties.getOfficial().setBaseUrl("http://127.0.0.1:" + server.getAddress().getPort());
+            OfficialQqApi api = new OfficialQqApi(properties, mapper);
+            assertThat(api.sendGroupActiveMessage("GROUP_OPENID", "【双dan活动积分榜】\n1. 张三 - 120 分")).isTrue();
+            JsonNode payload = mapper.readTree(sendBody.get());
+            assertThat(payload.path("msg_type").asInt()).isEqualTo(0);
+            assertThat(payload.path("content").asText()).contains("双dan活动积分榜", "张三");
+            assertThat(payload.has("msg_id")).isFalse();
+            assertThat(payload.has("msg_seq")).isFalse();
+        } finally {
+            server.stop(0);
+        }
+    }
+
     private static void respond(HttpExchange exchange, int status, String body) throws java.io.IOException {
         byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
         exchange.getResponseHeaders().add("Content-Type", "application/json; charset=utf-8");

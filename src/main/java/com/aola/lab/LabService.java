@@ -387,6 +387,24 @@ public class LabService {
         return ranking;
     }
 
+    /** 返回排行榜前 limit 名（用户名、积分），顺序与网站活动排名完全一致，包含 0 分用户。 */
+    public List<ActivityRankEntry> activityTop(String activityKey, int limit) {
+        if (limit <= 0) {
+            return List.of();
+        }
+        List<ActivityRankEntry> top = new java.util.ArrayList<>();
+        for (ActivityScore score : activityRanking(activityKey)) {
+            top.add(new ActivityRankEntry(score.getUser().getUsername(), score.getPoints()));
+            if (top.size() >= limit) {
+                break;
+            }
+        }
+        return top;
+    }
+
+    public record ActivityRankEntry(String username, long points) {
+    }
+
     public Comment comment(User user, Long postId, Long parentId, String body) {
         Post p = posts.findByIdForUpdate(postId).orElseThrow();
         if (!canView(user, p)) {

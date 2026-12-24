@@ -1675,4 +1675,23 @@ class ApplicationTest {
         assertThat(score.getGeneralPoints()).isEqualTo(20L);
         assertThat(score.getTotalPoints()).isEqualTo(20L);
     }
+
+    @Test
+    void activityTopMatchesWebsiteRankingIncludingZeroPointUsers() throws Exception {
+        fixActivityDate("2026-12-28");
+        Post p = createPost(Review.PENDING, Visibility.PUBLIC);
+        service.review(p.getId(), true, null);
+
+        var expected = service.activityRanking("双dan活动").stream().limit(10)
+                .map(score -> new LabService.ActivityRankEntry(score.getUser().getUsername(), score.getPoints()))
+                .toList();
+        var top = service.activityTop("双dan活动", 10);
+
+        assertThat(top).isEqualTo(expected);
+        assertThat(top).extracting(LabService.ActivityRankEntry::username).contains("author", "other");
+        assertThat(top).anyMatch(entry -> entry.username().equals("other") && entry.points() == 0L);
+        mvc.perform(get("/activities").with(user("author").roles("USER")))
+                .andExpect(status().isOk())
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("other")));
+    }
 }

@@ -10,6 +10,9 @@ app:
     cooldown-seconds: 8
     max-results: 5
     public-url: http://106.54.208.184:8082
+    # 活动期内每天 10:00、22:00 向群推送双dan活动积分榜前 10 名
+    ranking-announcement-enabled: true
+    ranking-announcement-cron: '0 0 10,22 * * *'
     onebot:
       # NapCat / Lagrange.OneBot 等 OneBot v11 正向 WebSocket 地址
       ws-url: ws://127.0.0.1:3001
