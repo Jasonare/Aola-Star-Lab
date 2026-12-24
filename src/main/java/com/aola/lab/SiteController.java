@@ -658,6 +658,10 @@ public class SiteController {
                 throw new IllegalArgumentException("视频只能上传一个MP4文件");
             } else if (!incoming.isEmpty()) {
                 MultipartFile file = incoming.get(0);
+                String videoMd5 = this.files.md5(file);
+                if (service.videoMd5Exists(videoMd5)) {
+                    throw new IllegalArgumentException("该视频已经上传过，请不要重复上传！");
+                }
                 FileStore.Stored saved = this.files.save(file, "video");
                 uploaded.add(saved);
                 if (post.getFileKey() != null) {
@@ -665,6 +669,7 @@ public class SiteController {
                 }
                 post.setFileKey(saved.key());
                 post.setFileType(saved.type());
+                post.setFileMd5(videoMd5);
             }
             if (kind == Kind.VIDEO) {
                 FileStore.Stored savedCover = null;
@@ -691,6 +696,9 @@ public class SiteController {
                 } catch (RuntimeException | IOException cleanupError) {
                     e.addSuppressed(cleanupError);
                 }
+            }
+            if (kind == Kind.VIDEO && e instanceof org.springframework.dao.DataIntegrityViolationException) {
+                throw new IllegalArgumentException("该视频已经上传过，请不要重复上传！", e);
             }
             throw e;
         }

@@ -18,6 +18,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
@@ -56,6 +57,7 @@ class FileStoreVideoTest {
         }).when(upload).transferTo(any(File.class));
 
         FileStore store = spy(store());
+        doReturn(60.0).when(store).probeVideoDurationSeconds(any(Path.class));
         Process process = mock(Process.class);
         when(process.waitFor(500, TimeUnit.MILLISECONDS)).thenReturn(true);
         byte[] compressed = {1, 2, 3};
@@ -74,6 +76,7 @@ class FileStoreVideoTest {
     @Test
     void oversizedOutputStopsActiveTranscodeAndLeavesNoFiles() throws Exception {
         FileStore store = spy(store());
+        doReturn(60.0).when(store).probeVideoDurationSeconds(any(Path.class));
         Process process = mock(Process.class);
         when(process.waitFor(500, TimeUnit.MILLISECONDS)).thenReturn(false, true);
         when(process.isAlive()).thenReturn(true);
@@ -96,6 +99,7 @@ class FileStoreVideoTest {
     @Test
     void failedEncoderDoesNotPublishPartialOutput() throws Exception {
         FileStore store = spy(store());
+        doReturn(60.0).when(store).probeVideoDurationSeconds(any(Path.class));
         Process process = mock(Process.class);
         when(process.waitFor(500, TimeUnit.MILLISECONDS)).thenReturn(true);
         when(process.exitValue()).thenReturn(1);
@@ -117,13 +121,32 @@ class FileStoreVideoTest {
         run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=size=" + inputSize + ":rate=10",
                 "-f", "lavfi", "-i", "sine=frequency=440", "-t", "0.3", "-c:v", "mpeg4", "-c:a", "aac",
                 original.toString());
-        FileStore store = store();
+        FileStore store = spy(store());
+        doReturn(60.0).when(store).probeVideoDurationSeconds(any(Path.class));
         var upload = new MockMultipartFile("files", "original.mp4", "video/mp4", Files.readAllBytes(original));
         Path encoded = store.load(store.save(upload, "video").key()).getFile().toPath();
         String streams = run("ffprobe", "-v", "error", "-show_entries", "stream=codec_name,width,height",
                 "-of", "default=noprint_wrappers=1", encoded.toString());
         assertThat(streams).contains("codec_name=h264", "codec_name=aac", "width=" + width, "height=" + height);
         assertThat(encoded.toFile().length()).isLessThanOrEqualTo(LIMIT);
+    }
+
+    @Test
+    void realFfmpegRejectsVideosShorterThan30Seconds() throws Exception {
+        assumeTrue(isAvailable("ffmpeg") && isAvailable("ffprobe"), "FFmpeg and FFprobe are optional test tools");
+        Path shortVideo = directory.resolve("short.mp4");
+        run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=size=64x64:rate=1",
+                "-t", "29", "-c:v", "mpeg4", shortVideo.toString());
+        Path longVideo = directory.resolve("long.mp4");
+        run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=size=64x64:rate=1",
+                "-t", "31", "-c:v", "mpeg4", longVideo.toString());
+        FileStore store = store();
+
+        assertThat(store.probeVideoDurationSeconds(longVideo)).isGreaterThanOrEqualTo(30.0);
+        var upload = new MockMultipartFile("files", "short.mp4", "video/mp4", Files.readAllBytes(shortVideo));
+        assertThatThrownBy(() -> store.save(upload, "video"))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("视频时长不能低于30秒");
+        assertThat(directory.resolve("videos").toFile().list()).isEmpty();
     }
 
     private boolean isAvailable(String executable) throws Exception {

@@ -47,10 +47,31 @@ public class FileStore {
     private final java.util.concurrent.Semaphore coverSlots = new java.util.concurrent.Semaphore(2);
     private static final long MAX_COMPRESSED_VIDEO_SIZE = 500L * 1024 * 1024;
     private static final long MAX_ORIGINAL_VIDEO_SIZE = 5L * 1024 * 1024 * 1024;
+    private static final double MIN_VIDEO_DURATION_SECONDS = 30.0;
     private final java.util.concurrent.Semaphore transcodeSlots = new java.util.concurrent.Semaphore(2);
+
+    /** 计算上传文件的 MD5（小写十六进制），用于视频去重。 */
+    public String md5(MultipartFile file) throws IOException {
+        try {
+            java.security.MessageDigest digest = java.security.MessageDigest.getInstance("MD5");
+            try (InputStream in = file.getInputStream()) {
+                byte[] buffer = new byte[1024 * 1024];
+                int read;
+                while ((read = in.read(buffer)) != -1) {
+                    digest.update(buffer, 0, read);
+                }
+            }
+            return java.util.HexFormat.of().formatHex(digest.digest());
+        } catch (java.security.NoSuchAlgorithmException exception) {
+            throw new IllegalStateException("MD5 算法不可用", exception);
+        }
+    }
 
     @Value("${app.ffmpeg-path:ffmpeg}")
     private String ffmpegPath = "ffmpeg";
+
+    @Value("${app.ffprobe-path:ffprobe}")
+    private String ffprobePath = "ffprobe";
 
     @Autowired
     public FileStore(@Value("${app.storage}") String location,
@@ -203,6 +224,9 @@ public class FileStore {
             source = Files.createTempFile(videoRoot, ".upload-", ".mp4");
             output = Files.createTempFile(videoRoot, ".transcode-", ".mp4");
             file.transferTo(source.toFile());
+            if (probeVideoDurationSeconds(source) < MIN_VIDEO_DURATION_SECONDS) {
+                throw new IllegalArgumentException("视频时长不能低于30秒");
+            }
             try {
                 process = startVideoTranscode(source, output);
             } catch (IOException exception) {
@@ -251,6 +275,48 @@ public class FileStore {
                 .redirectOutput(ProcessBuilder.Redirect.DISCARD)
                 .redirectError(ProcessBuilder.Redirect.DISCARD)
                 .start();
+    }
+
+    /** 使用 ffprobe 读取视频时长（秒）。 */
+    double probeVideoDurationSeconds(Path source) throws IOException {
+        Process process = null;
+        try {
+            try {
+                process = new ProcessBuilder(ffprobePath, "-v", "error", "-show_entries", "format=duration",
+                        "-of", "default=noprint_wrappers=1:nokey=1", source.toString())
+                        .redirectErrorStream(true)
+                        .start();
+            } catch (IOException exception) {
+                LOGGER.warn("无法启动视频时长检测进程", exception);
+                throw new IllegalArgumentException("服务器无法读取视频时长，请联系管理员", exception);
+            }
+            if (!process.waitFor(30, java.util.concurrent.TimeUnit.SECONDS)) {
+                throw new IllegalArgumentException("读取视频时长超时，请检查视频文件");
+            }
+            String output = new String(process.getInputStream().readAllBytes(),
+                    java.nio.charset.StandardCharsets.UTF_8).trim();
+            String firstLine = output.lines().findFirst().orElse("").trim();
+            if (process.exitValue() != 0 || firstLine.isEmpty() || "N/A".equalsIgnoreCase(firstLine)) {
+                LOGGER.warn("读取视频时长失败：exit={}，output={}", process.exitValue(), output);
+                throw new IllegalArgumentException("无法读取视频时长，请上传可正常播放的 MP4 视频");
+            }
+            try {
+                double seconds = Double.parseDouble(firstLine);
+                if (!Double.isFinite(seconds) || seconds < 0) {
+                    throw new NumberFormatException();
+                }
+                return seconds;
+            } catch (NumberFormatException exception) {
+                throw new IllegalArgumentException("无法读取视频时长，请上传可正常播放的 MP4 视频", exception);
+            }
+        } catch (InterruptedException exception) {
+            Thread.currentThread().interrupt();
+            throw new IllegalArgumentException("视频时长检测已中断，请重试", exception);
+        } finally {
+            if (process != null && process.isAlive()) {
+                process.destroyForcibly();
+            }
+        }
     }
 
     private void checkCompressedVideoSize(Path output) throws IOException {

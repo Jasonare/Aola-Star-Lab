@@ -158,6 +158,9 @@ public class Model {
         @Column(length = 100)
         private String fileType;
 
+        @Column(name = "file_md5", length = 32, unique = true)
+        private String fileMd5;
+
         @Column(length = 100)
         private String coverKey;
 

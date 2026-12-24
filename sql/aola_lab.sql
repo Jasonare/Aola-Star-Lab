@@ -76,6 +76,7 @@ CREATE TABLE `posts` (
     `rejection_reason` VARCHAR(500),
     `file_key` VARCHAR(100),
     `file_type` VARCHAR(100),
+    `file_md5` VARCHAR(32),
     `cover_key` VARCHAR(100),
     `cover_type` VARCHAR(100),
     `ordered_images` TEXT,
@@ -86,6 +87,7 @@ CREATE TABLE `posts` (
     `created_at` DATETIME(6) NOT NULL,
     `updated_at` DATETIME(6) NOT NULL,
     PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_posts_file_md5` (`file_md5`),
     CONSTRAINT `FK59ytrjv3ku2g82tyk9sou5lnr` FOREIGN KEY (`author_id`) REFERENCES `app_users` (`id`),
     CONSTRAINT `FK_posts_group` FOREIGN KEY (`group_id`) REFERENCES `platform_groups` (`id`) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;

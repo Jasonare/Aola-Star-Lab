@@ -54,6 +54,10 @@ public class Repositories {
     }
 
     public interface Posts extends JpaRepository<Post, Long> {
+        boolean existsByFileMd5(String fileMd5);
+
+        boolean existsByFileMd5AndIdNot(String fileMd5, Long id);
+
         @Lock(LockModeType.PESSIMISTIC_WRITE)
         @Query("select p from Post p where p.id = :id")
         Optional<Post> findByIdForUpdate(@Param("id") Long id);

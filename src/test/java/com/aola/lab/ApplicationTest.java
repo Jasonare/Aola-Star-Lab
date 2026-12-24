@@ -96,6 +96,8 @@ class ApplicationTest {
     private void stubVideoTranscode() throws Exception {
         var process = org.mockito.Mockito.mock(Process.class);
         org.mockito.Mockito.when(process.waitFor(500, java.util.concurrent.TimeUnit.MILLISECONDS)).thenReturn(true);
+        org.mockito.Mockito.doReturn(60.0).when(files)
+                .probeVideoDurationSeconds(org.mockito.ArgumentMatchers.any(java.nio.file.Path.class));
         org.mockito.Mockito.doAnswer(invocation -> {
             java.nio.file.Files.copy(invocation.<java.nio.file.Path>getArgument(0),
                     invocation.<java.nio.file.Path>getArgument(1), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
@@ -1693,5 +1695,80 @@ class ApplicationTest {
         mvc.perform(get("/activities").with(user("author").roles("USER")))
                 .andExpect(status().isOk())
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("other")));
+    }
+
+    @Test
+    void videoUploadRejectsDuplicateMd5() throws Exception {
+        stubVideoTranscode();
+        PlatformGroup group = new PlatformGroup();
+        group.setName("视频去重群组");
+        groups.saveAndFlush(group);
+        var session = new org.springframework.mock.web.MockHttpSession();
+        mvc.perform(post("/switch-group").session(session).with(user("author")).with(csrf())
+                        .param("groupId", group.getId().toString()))
+                .andExpect(status().is3xxRedirection());
+        byte[] videoBytes = {0, 0, 0, 16, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm', 1, 2, 3, 4,
+                0, 0, 0, 9, 'm', 'd', 'a', 't', 5, 0, 0, 0, 8, 'm', 'o', 'o', 'v'};
+        byte[] coverBytes = {(byte) 137, 80, 78, 71, 13, 10, 26, 10, 1};
+        mvc.perform(multipart("/posts/save")
+                        .file(new MockMultipartFile("files", "demo.mp4", "video/mp4", videoBytes))
+                        .file(new MockMultipartFile("cover", "cover.png", "image/png", coverBytes))
+                        .session(session).with(user("author").roles("USER")).with(csrf())
+                        .param("kind", "VIDEO").param("title", "视频一").param("visibility", "PUBLIC"))
+                .andExpect(status().is3xxRedirection());
+        Post uploaded = posts.findAll().stream().filter(post -> post.getKind() == Kind.VIDEO)
+                .findFirst().orElseThrow();
+        String expectedMd5 = java.util.HexFormat.of().formatHex(
+                java.security.MessageDigest.getInstance("MD5").digest(videoBytes));
+        assertThat(uploaded.getFileMd5()).isEqualTo(expectedMd5);
+
+        mvc.perform(multipart("/posts/save")
+                        .file(new MockMultipartFile("files", "demo-copy.mp4", "video/mp4", videoBytes))
+                        .session(session).with(user("author").roles("USER")).with(csrf())
+                        .param("kind", "VIDEO").param("title", "视频二").param("visibility", "PUBLIC"))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("该视频已经上传过，请不要重复上传！")));
+        assertThat(posts.findAll().stream().filter(post -> post.getKind() == Kind.VIDEO).count()).isEqualTo(1);
+        files.delete(uploaded.getFileKey());
+        files.delete(uploaded.getCoverKey());
+    }
+
+    @Test
+    void videoUploadRejectsVideoShorterThan30Seconds() throws Exception {
+        stubVideoTranscode();
+        org.mockito.Mockito.doReturn(29.0).when(files)
+                .probeVideoDurationSeconds(org.mockito.ArgumentMatchers.any(java.nio.file.Path.class));
+        PlatformGroup group = new PlatformGroup();
+        group.setName("视频时长群组");
+        groups.saveAndFlush(group);
+        var session = new org.springframework.mock.web.MockHttpSession();
+        mvc.perform(post("/switch-group").session(session).with(user("author")).with(csrf())
+                        .param("groupId", group.getId().toString()))
+                .andExpect(status().is3xxRedirection());
+        byte[] videoBytes = {0, 0, 0, 16, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm', 1, 2, 3, 4,
+                0, 0, 0, 9, 'm', 'd', 'a', 't', 5, 0, 0, 0, 8, 'm', 'o', 'o', 'v'};
+        mvc.perform(multipart("/posts/save")
+                        .file(new MockMultipartFile("files", "short.mp4", "video/mp4", videoBytes))
+                        .session(session).with(user("author").roles("USER")).with(csrf())
+                        .param("kind", "VIDEO").param("title", "短视频").param("visibility", "PUBLIC"))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("视频时长不能低于30秒")));
+        assertThat(posts.findAll().stream().filter(post -> post.getKind() == Kind.VIDEO)).isEmpty();
+
+        org.mockito.Mockito.doReturn(30.0).when(files)
+                .probeVideoDurationSeconds(org.mockito.ArgumentMatchers.any(java.nio.file.Path.class));
+        byte[] thirtySecondBytes = java.util.Arrays.copyOf(videoBytes, videoBytes.length);
+        thirtySecondBytes[24] = 6;
+        byte[] coverBytes = {(byte) 137, 80, 78, 71, 13, 10, 26, 10, 1};
+        mvc.perform(multipart("/posts/save")
+                        .file(new MockMultipartFile("files", "thirty.mp4", "video/mp4", thirtySecondBytes))
+                        .file(new MockMultipartFile("cover", "cover.png", "image/png", coverBytes))
+                        .session(session).with(user("author").roles("USER")).with(csrf())
+                        .param("kind", "VIDEO").param("title", "三十秒视频").param("visibility", "PUBLIC"))
+                .andExpect(status().is3xxRedirection());
+        Post uploaded = posts.findAll().stream().filter(post -> post.getKind() == Kind.VIDEO)
+                .findFirst().orElseThrow();
+        files.delete(uploaded.getFileKey());
+        files.delete(uploaded.getCoverKey());
     }
 }

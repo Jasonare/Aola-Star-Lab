@@ -254,6 +254,10 @@ public class LabService {
         if (kind == Kind.VIDEO && p.getFileKey() == null) {
             throw new IllegalArgumentException("请上传视频");
         }
+        if (kind == Kind.VIDEO && p.getFileMd5() != null && !p.getFileMd5().isBlank()
+                && posts.existsByFileMd5AndIdNot(p.getFileMd5(), p.getId() == null ? -1L : p.getId())) {
+            throw new IllegalArgumentException("该视频已经上传过，请不要重复上传！");
+        }
         posts.save(p);
         // 积分必须在内容审核通过后发放；审核操作会在 APPROVED 时调用 awardActivityPoints。
         if (!isNewPost && p.getReview() == Review.APPROVED && !p.isActivityPointsAwarded()) {
@@ -301,6 +305,11 @@ public class LabService {
         activityScores.save(score);
         post.setActivityPointsAwarded(true);
         posts.save(post);
+    }
+
+    /** 是否已有视频使用该 MD5 上传过。 */
+    public boolean videoMd5Exists(String md5) {
+        return md5 != null && !md5.isBlank() && posts.existsByFileMd5(md5);
     }
 
     public String issueRedeemCode(String username, String redeemType) {

@@ -36,6 +36,7 @@ app:
   storage: '${APP_STORAGE:./data/uploads}'
   video-storage: '${APP_VIDEO_STORAGE:./data/vedios}'
   ffmpeg-path: '${APP_FFMPEG_PATH:ffmpeg}'
+  ffprobe-path: '${APP_FFPROBE_PATH:ffprobe}'
   cos:
     enabled: true
     image-required: true
